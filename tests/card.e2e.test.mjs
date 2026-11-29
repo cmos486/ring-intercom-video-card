@@ -122,6 +122,24 @@ test('audio-only surface is translated to French', async () => {
   await page.close();
 });
 
+test('Russian is picked up from the HA locale', async () => {
+  const page = await openPage();
+  await page.evaluate(() => window.mountCard({ entity: 'camera.entree_intercom', open_door_entity: 'button.entree_open_door' }, { language: 'ru', states: window.VIDEO_STATES }));
+  assert.match(await shadowText(page, 'start'), /Ответить/);
+  assert.match(await shadowText(page, 'door'), /Открыть дверь/);
+  assert.match(await shadowText(page, 'hangup'), /Положить трубку/);
+  assert.equal(await statusText(page), 'Ожидание');
+  await page.close();
+});
+
+test('audio-only surface is translated to Russian', async () => {
+  const page = await openPage();
+  await page.evaluate(() => window.mountCard({ entity: 'camera.hall_audio' }, { language: 'ru-RU', states: window.AUDIO_STATES }));
+  const title = await page.evaluate(() => window.card.shadowRoot.querySelector('.audio-title').textContent);
+  assert.equal(title, 'Аудиодомофон');
+  await page.close();
+});
+
 // ---------- Calls (regression: unchanged behaviour) ----------
 
 test('video call: video plays, Ring audio arrives, push-to-talk sends the mic', async () => {
@@ -271,7 +289,7 @@ test('editor renders a native ha-form with every option, in French', async () =>
   const f = await form(page);
   assert.ok(f.hasHass);
   assert.deepEqual(f.names, ['entity', 'open_door_entity', 'language', 'video_max_height', 'open_door_action', 'service', 'entity_id']);
-  assert.deepEqual(f.languages.sort(), ['ca', 'en', 'es', 'fr']);
+  assert.deepEqual(f.languages.sort(), ['ca', 'en', 'es', 'fr', 'ru']);
   assert.equal(f.labels.entity, 'Entité caméra (requis)');
   assert.equal(f.labels.open_door_entity, "Entité d'ouverture de porte (optionnel)");
   assert.equal(f.expandable.title, 'Avancé : action personnalisée pour ouvrir la porte');
