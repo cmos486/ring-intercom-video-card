@@ -19,6 +19,8 @@ This is the **frontend card**. It needs the companion backend custom integration
 - 🛠 **Visual editor** built on Home Assistant's native form (`ha-form`) — no YAML needed
 - 🌍 **Multi-language UI** with auto-detection: Spanish, English, Catalan, French
 - 📐 **Optional `video_max_height`** to fit small screens like the Echo Show 5
+- 🔔 **Doorbell indicator**: the card shows when someone rings (`ding_entity`)
+- 👀 **Optional preview**: see who is there before picking up, then pick up without reconnecting (`preview`)
 - 🔌 Pure browser-side WebRTC, no `go2rtc`, no extra add-ons, no transcoding server
 - 🌐 Works on desktop and mobile browsers (with HTTPS)
 - ☎️ **Audio-only intercom support** (experimental) — see below
@@ -158,6 +160,10 @@ The visual editor covers the typical cases, but here's the full schema for refer
 | `open_door_action.data` | object | — | Additional service data |
 | `language` | string | ❌ No | Force UI language: `es`, `en`, `ca`, `fr`. If omitted, follows Home Assistant's language. |
 | `video_max_height` | string | ❌ No | Caps the video height with any CSS length (`px`, `vh`, `%`...). When set, the video uses `object-fit: contain` so it never deforms. If omitted, the video keeps its default size (no limit) — existing configs are unaffected. |
+| `ding_entity` | string | ❌ No | Entity that changes when someone rings: `event.*` (Ring integration) or `binary_sensor.*` (e.g. Ring Intercom Plus). Shows a ring indicator on the card. See [Doorbell and preview](#-doorbell-and-preview). |
+| `ring_timeout` | number | ❌ No | Seconds the ring indicator stays on if nobody picks up. Default `30`. |
+| `preview` | string | ❌ No | `off` (default), `ring` or `visible`. Muted video before picking up; see [Doorbell and preview](#-doorbell-and-preview). |
+| `preview_timeout` | number | ❌ No | Seconds after which a preview stops by itself. Default `60`. |
 
 ### 🔓 Which service each entity gets
 
@@ -240,6 +246,16 @@ data:
 
 > ℹ️ This option is fully optional and backward-compatible: if you don't set it, the card renders exactly as before.
 
+### 📝 Example — Doorbell indicator and preview when it rings
+
+```yaml
+type: custom:ring-intercom-video-card
+entity: camera.entrada_principal_video_camera
+open_door_entity: button.entrada_principal_open_door
+ding_entity: event.entrada_principal_ding
+preview: ring
+```
+
 ### 📝 Example — No door button
 
 If neither `open_door_entity` nor `open_door_action` is configured, the **Open door** button is automatically hidden. Useful if you only want video + audio.
@@ -289,6 +305,37 @@ When someone rings the intercom or you just want to check the door:
 - The **audio from the door is always heard** while connected — you don't need to press anything to hear them. The video starts muted for a fraction of a second (that's what keeps strict autoplay policies, like the Android app's WebView, from blocking it) and unmutes itself as soon as the audio track arrives. If a browser refuses even that, a **"Tap to enable audio"** button appears over the video.
 - If you **forget to hang up**, the indoor intercom handset may stay "occupied" and not work normally. Always hang up when you finish.
 - The card uses **native browser WebRTC** — latency is typically under 300ms.
+
+---
+
+## 🔔 Doorbell and preview
+
+### Ring indicator (`ding_entity`)
+
+Point `ding_entity` at the entity that changes when someone rings. When it does, the card shows a pulsing **🔔 Ringing** badge, outlines itself and makes **Pick up** pulse, for `ring_timeout` seconds or until you pick up or hang up. On phones that support it, it also vibrates.
+
+| Entity | Where it comes from | Notes |
+|---|---|---|
+| `event.<device>_ding` | Official Ring integration | **Recommended.** Instant when Ring's realtime push works. Every ring is a new event, so two rings in a row both show. |
+| `binary_sensor.<device>_ding` | [Ring Intercom Plus](https://github.com/SH1FT-W/ring-intercom-plus) and similar | Rings when it turns `on`. Usually slower (polling), and a second ring while it is still `on` is not seen. |
+
+If the dashboard is opened right after a ring (for example from a phone notification), the card still shows the ring as long as it happened less than `ring_timeout` seconds ago. While a call is in progress, new rings are ignored.
+
+> ⚠️ **If `event.*_ding` never changes** although the Ring app gets instant notifications, the problem is upstream, not in this card: Home Assistant's Ring push listener can stop silently (see [home-assistant/core#191852](https://github.com/home-assistant/core/issues/191852) and [#173299](https://github.com/home-assistant/core/issues/173299)). Reloading the Ring integration brings it back until the next failure.
+
+### Preview (`preview`)
+
+A preview is the same Ring session as a call, minus the sound: **muted video, no microphone requested, nothing sent to the door**. Tapping **Pick up** then turns it into a call in place (the microphone track is attached with `replaceTrack()`, so there is no renegotiation, no second session and no black frame). **Hang up** ends the preview.
+
+| Value | Behaviour |
+|---|---|
+| `off` | **Default.** No preview: **Pick up** starts the call directly, exactly as before. |
+| `ring` | A preview starts by itself when `ding_entity` rings. You can also tap the picture to start one. |
+| `visible` | A preview starts when the card scrolls into view (and when the app comes back to the foreground). Best for a wall panel next to the door. |
+
+In every mode, a preview **stops by itself** after `preview_timeout` seconds, when the app goes to the background, or when the card leaves the screen. Calls are never stopped that way. Audio-only intercoms have nothing to preview, so they only get the ring indicator. The card never starts a preview by itself in the card editor.
+
+> ⚠️ **Why `preview` is off by default:** Ring has **a single capture path per intercom**. While any session is open (a preview included), another device or the Ring app opening the same intercom may get a black picture. Turn previews on where they make sense, typically on one wall panel or on your phone with `preview: ring`.
 
 ---
 
@@ -432,6 +479,7 @@ Browser  <──signaling via HA──>  Ring Cloud  <──media P2P──>  Ri
 ```
 
 - The card builds an `RTCPeerConnection` with two transceivers: `audio: sendrecv` and `video: recvonly`
+- A **preview** offers the same two m-lines, but the audio sender has no track yet and the video element stays muted. Picking up calls `RTCRtpSender.replaceTrack()` with the microphone track, which does not need a new offer/answer
 - On an **audio-only** intercom (`audio_only: true`) it offers the `audio: sendrecv` transceiver **only**, and omits the video one entirely. Ring mirrors every offered m-line back in its answer, so offering video to a device that has none would be answered with a video m-line that never carries media. There is **no SDP munging** in either mode
 - It calls Home Assistant's standard `camera/webrtc/offer` WebSocket API
 - The backend integration ([ring-intercom-video](https://github.com/cmos486/ring-intercom-video)) forwards the SDP offer to Ring's signaling servers

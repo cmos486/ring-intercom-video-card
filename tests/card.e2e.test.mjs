@@ -223,11 +223,15 @@ test('an HA signalling error is shown in the overlay', async () => {
 
 // ---------- Stub config ----------
 
-test('getStubConfig finds a video intercom and its open-door button', async () => {
+test('getStubConfig finds a video intercom, its open-door button and its doorbell', async () => {
   const page = await openPage();
   const stub = await page.evaluate(() =>
     customElements.get('ring-intercom-video-card').getStubConfig({ states: window.VIDEO_STATES }));
-  assert.deepEqual(stub, { entity: 'camera.entree_intercom', open_door_entity: 'button.entree_open_door' });
+  assert.deepEqual(stub, {
+    entity: 'camera.entree_intercom',
+    open_door_entity: 'button.entree_open_door',
+    ding_entity: 'event.entree_ding',
+  });
   await page.close();
 });
 
@@ -270,7 +274,11 @@ test('editor renders a native ha-form with every option, in French', async () =>
   await page.evaluate(() => window.mountEditor({ type: 'custom:ring-intercom-video-card', entity: 'camera.entree_intercom' }, { language: 'fr', states: window.VIDEO_STATES }));
   const f = await form(page);
   assert.ok(f.hasHass);
-  assert.deepEqual(f.names, ['entity', 'open_door_entity', 'language', 'video_max_height', 'open_door_action', 'service', 'entity_id']);
+  assert.deepEqual(f.names, [
+    'entity', 'open_door_entity', 'language', 'video_max_height',
+    'ding_entity', 'ring_timeout', 'preview', 'preview_timeout',
+    'open_door_action', 'service', 'entity_id',
+  ]);
   assert.deepEqual(f.languages.sort(), ['ca', 'en', 'es', 'fr']);
   assert.equal(f.labels.entity, 'Entité caméra (requis)');
   assert.equal(f.labels.open_door_entity, "Entité d'ouverture de porte (optionnel)");
@@ -323,5 +331,250 @@ test('editor migrates legacy keys (lock_entity, open_door)', async () => {
   assert.deepEqual(f.data.open_door_action, { service: 'lock.unlock', entity_id: 'lock.entree' });
   assert.equal('lock_entity' in f.data, false);
   assert.equal('open_door' in f.data, false);
+  await page.close();
+});
+
+// ---------- Doorbell & preview (part 2) ----------
+
+const VIDEO_CFG = { entity: 'camera.entree_intercom', open_door_entity: 'button.entree_open_door' };
+const mount = (page, cfg, lang = 'en', states = 'VIDEO_STATES') =>
+  page.evaluate(([c, l, st]) => window.mountCard(c, { language: l, states: window[st] }), [cfg, lang, states]);
+const ringing = (page) => page.evaluate(() => !window.card.shadowRoot.getElementById('ringbadge').hidden);
+const offers = (page) => page.evaluate(() => window.__ring.offers.length);
+const gumCalls = (page) => page.evaluate(() => window.__gumCalls);
+const videoPlaying = (page) => page.waitForFunction(() => {
+  const v = window.card.shadowRoot.getElementById('video');
+  return v.videoWidth > 0 && v.currentTime > 0.3;
+}, null, { timeout: 10000 });
+
+test('default (preview off): a ring shows the indicator but opens no session', async () => {
+  const page = await openPage();
+  await mount(page, { ...VIDEO_CFG, ding_entity: 'event.entree_ding' }, 'fr');
+  assert.equal(await ringing(page), false, 'an old ding must not ring on load');
+  await page.evaluate(() => window.ringEvent());
+  assert.equal(await ringing(page), true);
+  assert.equal(await page.evaluate(() => window.card.shadowRoot.querySelector('ha-card').classList.contains('ringing')), true);
+  assert.match(await page.evaluate(() => window.card.shadowRoot.getElementById('ringbadge').textContent), /Ça sonne/);
+  assert.equal(await page.evaluate(() => window.card.shadowRoot.getElementById('taphint').hidden), true, 'no tap hint when previews are off');
+  await page.waitForTimeout(500);
+  assert.equal(await offers(page), 0, 'preview off must never open a Ring session by itself');
+  // Tapping the picture does nothing either.
+  await page.evaluate(() => window.card.shadowRoot.getElementById('videowrap').click());
+  await page.waitForTimeout(300);
+  assert.equal(await offers(page), 0);
+  await page.close();
+});
+
+test('every ring on the event entity rings again, even two in a row', async () => {
+  const page = await openPage();
+  await mount(page, { ...VIDEO_CFG, ding_entity: 'event.entree_ding', ring_timeout: 1 });
+  await page.evaluate(() => window.ringEvent());
+  assert.equal(await ringing(page), true);
+  await page.waitForFunction(() => window.card.shadowRoot.getElementById('ringbadge').hidden, null, { timeout: 3000 });
+  await page.evaluate(() => window.ringEvent());
+  assert.equal(await ringing(page), true, 'second ring must show again');
+  await page.close();
+});
+
+test('binary_sensor ding (Ring Intercom Plus): rings on "on", not on repeats of "on"', async () => {
+  const page = await openPage();
+  await mount(page, { ...VIDEO_CFG, ding_entity: 'binary_sensor.entree_hall_ding', ring_timeout: 1 });
+  await page.evaluate(() => window.setStates({ 'binary_sensor.entree_hall_ding': { state: 'on' } }));
+  assert.equal(await ringing(page), true);
+  await page.waitForFunction(() => window.card.shadowRoot.getElementById('ringbadge').hidden, null, { timeout: 3000 });
+  // Same "on" state re-sent by HA (unrelated attribute refresh): no new ring.
+  await page.evaluate(() => window.setStates({ 'binary_sensor.entree_hall_ding': { state: 'on', last_changed: window.card._hass.states['binary_sensor.entree_hall_ding'].last_changed } }));
+  assert.equal(await ringing(page), false);
+  await page.evaluate(() => window.setStates({ 'binary_sensor.entree_hall_ding': { state: 'off' } }));
+  await page.evaluate(() => window.setStates({ 'binary_sensor.entree_hall_ding': { state: 'on' } }));
+  assert.equal(await ringing(page), true);
+  await page.close();
+});
+
+test('opening the dashboard right after a ring (e.g. from a notification) still shows it', async () => {
+  const page = await openPage();
+  await page.evaluate(() => {
+    const now = new Date(Date.now() - 5000).toISOString();
+    window.VIDEO_STATES['event.entree_ding'] = { ...window.VIDEO_STATES['event.entree_ding'], state: now, last_changed: now };
+  });
+  await mount(page, { ...VIDEO_CFG, ding_entity: 'event.entree_ding' });
+  assert.equal(await ringing(page), true);
+  await page.close();
+});
+
+test('preview: ring → muted video without microphone → pick up upgrades the same session', async () => {
+  const page = await openPage();
+  await mount(page, { ...VIDEO_CFG, ding_entity: 'event.entree_ding', preview: 'ring' }, 'fr');
+  await page.evaluate(() => window.ringEvent());
+  await waitForCall(page);
+  await videoPlaying(page);
+
+  assert.equal(await offers(page), 1);
+  const offer = await page.evaluate(() => window.__ring.offers[0].offer);
+  assert.match(offer, /m=audio/);
+  assert.match(offer, /m=video/);
+  assert.equal(await gumCalls(page), 0, 'a preview must not ask for the microphone');
+  assert.equal(await page.evaluate(() => window.card.shadowRoot.getElementById('video').muted), true);
+  assert.equal(await page.evaluate(() => window.card.shadowRoot.getElementById('ptt').disabled), true);
+  assert.equal(await page.evaluate(() => window.card.shadowRoot.getElementById('start').disabled), false, 'Pick up stays available');
+  assert.equal(await page.evaluate(() => window.card.shadowRoot.getElementById('door').disabled), false, 'door can be opened from the preview');
+  assert.equal(await statusText(page), 'Aperçu (sans son)');
+  assert.ok((await page.evaluate(() => window.__ring.micPeak())) < 0.01, 'Ring hears nothing during a preview');
+
+  const pcBefore = await page.evaluate(() => { window.__pcBefore = window.card._pc; return true; });
+  assert.ok(pcBefore);
+  await click(page, 'start');
+  await page.waitForFunction(() => window.card._localStream && !window.card.shadowRoot.getElementById('ptt').disabled, null, { timeout: 10000 });
+  assert.equal(await page.evaluate(() => window.card._pc === window.__pcBefore), true, 'same RTCPeerConnection');
+  assert.equal(await offers(page), 1, 'no renegotiation, no second Ring session');
+  assert.equal(await gumCalls(page), 1);
+  assert.equal(await ringing(page), false, 'picking up clears the ring indicator');
+  assert.equal(await page.evaluate(() => window.card.shadowRoot.getElementById('video').muted), false, 'call audio is on');
+
+  await page.evaluate(() => window.card.shadowRoot.getElementById('ptt').dispatchEvent(new MouseEvent('mousedown')));
+  await page.waitForTimeout(500);
+  const talking = await page.evaluate(() => window.__ring.micPeak());
+  await page.evaluate(() => window.card.shadowRoot.getElementById('ptt').dispatchEvent(new MouseEvent('mouseup')));
+  assert.ok(talking > 0.05, `Ring should hear the mic after picking up (peak ${talking})`);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test('preview stops by itself after preview_timeout', async () => {
+  const page = await openPage();
+  await mount(page, { ...VIDEO_CFG, preview: 'ring', preview_timeout: 5 }, 'en');
+  await page.evaluate(() => window.card.shadowRoot.getElementById('videowrap').click());
+  await waitForCall(page);
+  await page.waitForFunction(() => window.card._pc === null, null, { timeout: 9000 });
+  assert.equal(await statusText(page), 'Preview ended');
+  assert.equal(await page.evaluate(() => window.card.shadowRoot.getElementById('taphint').hidden), false, 'tap hint is back');
+  await page.close();
+});
+
+test('preview: tap on the idle picture, then hang up', async () => {
+  const page = await openPage();
+  await mount(page, { ...VIDEO_CFG, preview: 'ring' });
+  assert.equal(await page.evaluate(() => window.card.shadowRoot.getElementById('taphint').hidden), false);
+  await page.evaluate(() => window.card.shadowRoot.getElementById('videowrap').click());
+  await waitForCall(page);
+  assert.equal(await page.evaluate(() => window.card.shadowRoot.getElementById('taphint').hidden), true);
+  await click(page, 'hangup');
+  assert.equal(await page.evaluate(() => window.card._pc), null);
+  assert.equal(await page.evaluate(() => window.card._preview), false);
+  assert.equal(await gumCalls(page), 0);
+  await page.close();
+});
+
+test('preview: visible starts when the card is on screen and stops when the app is hidden', async () => {
+  const page = await openPage();
+  await mount(page, { ...VIDEO_CFG, preview: 'visible' });
+  await waitForCall(page);
+  assert.equal(await page.evaluate(() => window.card._preview), true);
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  assert.equal(await page.evaluate(() => window.card._pc), null, 'hidden app gives the stream back');
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await waitForCall(page);
+  assert.equal(await offers(page), 2);
+  await page.close();
+});
+
+test('a call (not a preview) survives the app going to the background', async () => {
+  const page = await openPage();
+  await mount(page, { ...VIDEO_CFG, preview: 'visible' });
+  await waitForCall(page);
+  await click(page, 'start');
+  await page.waitForFunction(() => window.card._localStream, null, { timeout: 10000 });
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  assert.ok(await page.evaluate(() => window.card._pc !== null));
+  await page.close();
+});
+
+test('ring during a call: no indicator, call untouched', async () => {
+  const page = await openPage();
+  await mount(page, { ...VIDEO_CFG, ding_entity: 'event.entree_ding', preview: 'ring' });
+  await click(page, 'start');
+  await waitForCall(page);
+  await page.evaluate(() => window.ringEvent());
+  assert.equal(await ringing(page), false);
+  assert.equal(await offers(page), 1);
+  await page.close();
+});
+
+test('audio-only intercom: rings, but never previews (nothing to look at)', async () => {
+  const page = await openPage();
+  await page.evaluate(() => {
+    window.AUDIO_STATES['event.hall_ding'] = { entity_id: 'event.hall_ding', state: '2026-01-01T10:00:00.000+00:00', last_changed: '2026-01-01T10:00:00.000+00:00', attributes: { device_class: 'doorbell' } };
+  });
+  await mount(page, { entity: 'camera.hall_audio', ding_entity: 'event.hall_ding', preview: 'ring' }, 'en', 'AUDIO_STATES');
+  await page.evaluate(() => window.ringEvent('event.hall_ding'));
+  assert.equal(await ringing(page), true);
+  await page.waitForTimeout(500);
+  assert.equal(await offers(page), 0);
+  await click(page, 'start');
+  await waitForCall(page);
+  const offer = await page.evaluate(() => window.__ring.offers[0].offer);
+  assert.doesNotMatch(offer, /m=video/);
+  assert.equal(await ringing(page), false);
+  await page.close();
+});
+
+test('card inside the editor preview never opens a session by itself', async () => {
+  const page = await openPage();
+  await page.evaluate(() => {
+    const card = document.createElement('ring-intercom-video-card');
+    card.preview = true;
+    card.setConfig({ entity: 'camera.entree_intercom', ding_entity: 'event.entree_ding', preview: 'visible' });
+    window.__hassOpts = { language: 'en', states: window.VIDEO_STATES };
+    card.hass = window.makeHass(window.__hassOpts);
+    document.body.appendChild(card);
+    window.card = card;
+    window.ringEvent();
+  });
+  await page.waitForTimeout(800);
+  assert.equal(await offers(page), 0);
+  await page.close();
+});
+
+test('invalid preview / ding_entity values are rejected with a clear error', async () => {
+  const page = await openPage();
+  const errs = await page.evaluate(() => ['preview', 'ding'].map((k) => {
+    try {
+      document.createElement('ring-intercom-video-card').setConfig(
+        k === 'preview' ? { entity: 'camera.x', preview: 'always' } : { entity: 'camera.x', ding_entity: 'sensor.x' });
+      return null;
+    } catch (e) { return e.message; }
+  }));
+  assert.match(errs[0], /preview must be one of: off, ring, visible/);
+  assert.match(errs[1], /ding_entity must be an event\.\* or binary_sensor\.\*/);
+  await page.close();
+});
+
+test('editor: doorbell & preview fields, French labels, defaults not written back', async () => {
+  const page = await openPage();
+  await page.evaluate(() => window.mountEditor({ type: 'custom:ring-intercom-video-card', entity: 'camera.entree_intercom' }, { language: 'fr', states: window.VIDEO_STATES }));
+  const f = await form(page);
+  assert.equal(f.data.preview, 'off', 'default shown in the form');
+  assert.equal(f.labels.ding_entity, 'Entité de sonnerie (optionnel)');
+  assert.equal(f.labels.preview, 'Aperçu avant de décrocher');
+  const options = await page.evaluate(() => window.editor.querySelector('ha-form').schema.find((s) => s.name === 'preview').selector.select.options);
+  assert.deepEqual(options.map((o) => o.value), ['off', 'ring', 'visible']);
+  assert.equal(options[1].label, 'Quand ça sonne');
+  const dingDomains = await page.evaluate(() => window.editor.querySelector('ha-form').schema.find((s) => s.name === 'ding_entity').selector.entity.domain);
+  assert.deepEqual(dingDomains, ['event', 'binary_sensor']);
+
+  const base = { type: 'custom:ring-intercom-video-card', entity: 'camera.entree_intercom' };
+  await fireFormChange(page, { ...base, preview: 'off', preview_timeout: 60, ring_timeout: 30, ding_entity: 'event.entree_ding' });
+  assert.deepEqual(await page.evaluate(() => window.__configChanged.at(-1)), { ...base, ding_entity: 'event.entree_ding' });
+  await fireFormChange(page, { ...base, preview: 'ring', preview_timeout: 60, ring_timeout: 20 });
+  assert.deepEqual(await page.evaluate(() => window.__configChanged.at(-1)), { ...base, preview: 'ring', ring_timeout: 20 });
   await page.close();
 });

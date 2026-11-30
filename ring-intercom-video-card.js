@@ -19,6 +19,10 @@
  *     data: {...}
  *   language: es|en|ca|fr                 # optional, overrides HA language auto-detection
  *   video_max_height: 230px               # optional, caps video height (px, vh, %...)
+ *   ding_entity: event.xxx_ding           # optional, event.* or binary_sensor.* that rings
+ *   ring_timeout: 30                      # optional, seconds the ring indicator stays on
+ *   preview: off|ring|visible             # optional, muted look-in before picking up (default off)
+ *   preview_timeout: 60                   # optional, seconds before a preview stops by itself
  *
  * Legacy schema (auto-migrated):
  *   lock_entity: lock.xxx
@@ -65,6 +69,10 @@ const TRANSLATIONS = {
     audio_unblock: 'Pulsa para activar el audio',
     audio_only_title: 'Intercomunicador de audio',
     audio_only_hint: 'Este dispositivo no tiene camara',
+    ringing: 'Estan llamando',
+    preview: 'Vista previa (sin audio)',
+    preview_ended: 'Vista previa terminada',
+    tap_to_preview: 'Toca para ver',
     // Editor labels
     editor_camera_label: 'Entidad camara (requerido)',
     editor_camera_help: 'Entidad camara del componente Ring Intercom Video.',
@@ -79,6 +87,17 @@ const TRANSLATIONS = {
     editor_language_help: 'Idioma de los textos del card. Si se deja vacio, se usa el idioma de Home Assistant.',
     editor_max_height_label: 'Altura maxima del video (opcional)',
     editor_max_height_help: 'Cualquier longitud CSS (230px, 50vh...). Util en pantallas pequenas como el Echo Show 5.',
+    editor_ding_label: 'Entidad del timbre (opcional)',
+    editor_ding_help: 'La que cambia cuando llaman: event.*_ding de la integracion Ring, o binary_sensor.*_ding de Ring Intercom Plus. La tarjeta muestra que estan llamando.',
+    editor_ring_timeout_label: 'Duracion del aviso de llamada (s)',
+    editor_ring_timeout_help: 'Cuanto tiempo se muestra el aviso si nadie descuelga.',
+    editor_preview_label: 'Vista previa antes de descolgar',
+    editor_preview_help: 'Video sin audio ni microfono; descolgar activa el audio en la misma sesion. Ring solo tiene un flujo de video: mientras hay una vista previa, otro dispositivo puede ver negro.',
+    editor_preview_off: 'Desactivada (descolgar abre la llamada)',
+    editor_preview_ring: 'Cuando llaman',
+    editor_preview_visible: 'Cuando la tarjeta esta en pantalla',
+    editor_preview_timeout_label: 'Duracion maxima de la vista previa (s)',
+    editor_preview_timeout_help: 'La vista previa se corta sola pasado este tiempo, para no ocupar el flujo de Ring.',
   },
   en: {
     idle: 'Idle',
@@ -107,6 +126,10 @@ const TRANSLATIONS = {
     audio_unblock: 'Tap to enable audio',
     audio_only_title: 'Audio intercom',
     audio_only_hint: 'This device has no camera',
+    ringing: 'Ringing',
+    preview: 'Preview (muted)',
+    preview_ended: 'Preview ended',
+    tap_to_preview: 'Tap to preview',
     editor_camera_label: 'Camera entity (required)',
     editor_camera_help: 'Camera entity from the Ring Intercom Video component.',
     editor_door_label: 'Open door entity (optional)',
@@ -120,6 +143,17 @@ const TRANSLATIONS = {
     editor_language_help: 'Language for card texts. Leave empty to use Home Assistant language.',
     editor_max_height_label: 'Video max height (optional)',
     editor_max_height_help: 'Any CSS length (230px, 50vh...). Useful on small screens such as the Echo Show 5.',
+    editor_ding_label: 'Doorbell entity (optional)',
+    editor_ding_help: 'The entity that changes when someone rings: event.*_ding from the Ring integration, or binary_sensor.*_ding from Ring Intercom Plus. The card then shows that it is ringing.',
+    editor_ring_timeout_label: 'Ring indicator duration (s)',
+    editor_ring_timeout_help: 'How long the card keeps showing the ring if nobody picks up.',
+    editor_preview_label: 'Preview before picking up',
+    editor_preview_help: 'Video with no sound and no microphone; picking up turns on audio in the same session. Ring has a single video stream: while a preview runs, another device may get a black picture.',
+    editor_preview_off: 'Off (Pick up starts the call)',
+    editor_preview_ring: 'When it rings',
+    editor_preview_visible: 'When the card is on screen',
+    editor_preview_timeout_label: 'Maximum preview length (s)',
+    editor_preview_timeout_help: 'The preview stops by itself after this, so it does not hold Ring\'s stream.',
   },
   ca: {
     idle: 'Inactiu',
@@ -148,6 +182,10 @@ const TRANSLATIONS = {
     audio_unblock: "Prem per activar l'audio",
     audio_only_title: "Intercomunicador d'audio",
     audio_only_hint: 'Aquest dispositiu no te camera',
+    ringing: 'Estan trucant',
+    preview: 'Vista previa (sense audio)',
+    preview_ended: 'Vista previa acabada',
+    tap_to_preview: 'Toca per veure',
     editor_camera_label: 'Entitat camera (requerit)',
     editor_camera_help: 'Entitat camera del component Ring Intercom Video.',
     editor_door_label: 'Entitat per obrir la porta (opcional)',
@@ -161,6 +199,17 @@ const TRANSLATIONS = {
     editor_language_help: "Idioma dels textos del card. Si es deixa buit, s'usa l'idioma de Home Assistant.",
     editor_max_height_label: 'Alcada maxima del video (opcional)',
     editor_max_height_help: 'Qualsevol longitud CSS (230px, 50vh...). Util en pantalles petites com l\'Echo Show 5.',
+    editor_ding_label: 'Entitat del timbre (opcional)',
+    editor_ding_help: 'La que canvia quan truquen: event.*_ding de la integracio Ring, o binary_sensor.*_ding de Ring Intercom Plus. La targeta mostra que estan trucant.',
+    editor_ring_timeout_label: 'Durada de l\'avis de trucada (s)',
+    editor_ring_timeout_help: 'Quant de temps es mostra l\'avis si ningu despenja.',
+    editor_preview_label: 'Vista previa abans de despenjar',
+    editor_preview_help: 'Video sense audio ni microfon; despenjar activa l\'audio a la mateixa sessio. Ring nomes te un flux de video: mentre hi ha una vista previa, un altre dispositiu pot veure negre.',
+    editor_preview_off: 'Desactivada (despenjar obre la trucada)',
+    editor_preview_ring: 'Quan truquen',
+    editor_preview_visible: 'Quan la targeta es a la pantalla',
+    editor_preview_timeout_label: 'Durada maxima de la vista previa (s)',
+    editor_preview_timeout_help: 'La vista previa s\'atura sola passat aquest temps, per no ocupar el flux de Ring.',
   },
   fr: {
     idle: 'Inactif',
@@ -189,6 +238,10 @@ const TRANSLATIONS = {
     audio_unblock: 'Toucher pour activer le son',
     audio_only_title: 'Interphone audio',
     audio_only_hint: 'Cet appareil n\'a pas de caméra',
+    ringing: 'Ça sonne',
+    preview: 'Aperçu (sans son)',
+    preview_ended: 'Aperçu terminé',
+    tap_to_preview: 'Toucher pour voir',
     editor_camera_label: 'Entité caméra (requis)',
     editor_camera_help: 'Entité caméra du composant Ring Intercom Video.',
     editor_door_label: 'Entité d\'ouverture de porte (optionnel)',
@@ -202,6 +255,17 @@ const TRANSLATIONS = {
     editor_language_help: 'Langue des textes de la carte. Vide = langue de Home Assistant.',
     editor_max_height_label: 'Hauteur max de la vidéo (optionnel)',
     editor_max_height_help: 'N\'importe quelle longueur CSS (230px, 50vh…). Utile sur les petits écrans comme l\'Echo Show 5.',
+    editor_ding_label: 'Entité de sonnerie (optionnel)',
+    editor_ding_help: 'Celle qui change quand on sonne : event.*_ding de l\'intégration Ring, ou binary_sensor.*_ding de Ring Intercom Plus. La carte affiche alors que ça sonne.',
+    editor_ring_timeout_label: 'Durée de l\'alerte de sonnerie (s)',
+    editor_ring_timeout_help: 'Combien de temps la carte affiche la sonnerie si personne ne décroche.',
+    editor_preview_label: 'Aperçu avant de décrocher',
+    editor_preview_help: 'Vidéo sans son ni micro ; décrocher active le son dans la même session. Ring n\'a qu\'un seul flux vidéo : pendant un aperçu, un autre appareil peut avoir une image noire.',
+    editor_preview_off: 'Désactivé (Décrocher lance l\'appel)',
+    editor_preview_ring: 'Quand ça sonne',
+    editor_preview_visible: 'Quand la carte est à l\'écran',
+    editor_preview_timeout_label: 'Durée maximale de l\'aperçu (s)',
+    editor_preview_timeout_help: 'L\'aperçu s\'arrête tout seul après ce délai, pour ne pas monopoliser le flux Ring.',
   },
 };
 
@@ -229,6 +293,32 @@ function t(lang, key) {
 }
 
 // ---------- Helpers ----------
+
+// Options added with the doorbell/preview work. `preview` defaults to off so
+// that updating the card never opens a Ring session on its own: Ring has a
+// single capture path per intercom, and a session nobody asked for can turn
+// another device's (or the Ring app's) picture black.
+const DEFAULTS = {
+  preview: 'off',
+  preview_timeout: 60,
+  ring_timeout: 30,
+};
+const PREVIEW_MODES = ['off', 'ring', 'visible'];
+const DING_DOMAINS = ['event', 'binary_sensor'];
+
+function optionOf(config, key) {
+  const v = config ? config[key] : undefined;
+  return v === undefined || v === null || v === '' ? DEFAULTS[key] : v;
+}
+
+function secondsOption(config, key, min) {
+  const n = Number(optionOf(config, key));
+  return Number.isFinite(n) && n >= min ? n : DEFAULTS[key];
+}
+
+function vibrate(pattern) {
+  try { if (navigator.vibrate) navigator.vibrate(pattern); } catch (_) { /* not supported */ }
+}
 
 // Which service opens the door, per entity domain. Home Assistant's own Ring
 // integration has no lock platform at all: the intercom's opener is
@@ -328,6 +418,15 @@ class RingIntercomVideoCard extends HTMLElement {
     this._lang = 'en';
     this._audioOnly = false;
     this._micError = null;
+    // Doorbell / preview state. A preview is an ordinary session that has
+    // not been picked up yet: muted video, no microphone.
+    this._preview = false;
+    this._ringing = false;
+    this._dingKey = undefined;
+    this._timers = {};
+    this._inView = false;
+    this._io = null;
+    this._onVisibility = () => this._handleVisibility();
   }
 
   static async getConfigElement() {
@@ -362,8 +461,19 @@ class RingIntercomVideoCard extends HTMLElement {
       if (doors.length === 1) doorEntity = doors[0];
     }
 
+    // Same idea for the doorbell: the Ring integration exposes one
+    // event.<device>_ding (device_class doorbell) per doorbell or intercom.
+    let dingEntity = '';
+    if (hass && hass.states) {
+      const dings = Object.keys(hass.states).filter(
+        (id) => id.startsWith('event.') && hass.states[id].attributes?.device_class === 'doorbell'
+      );
+      if (dings.length === 1) dingEntity = dings[0];
+    }
+
     const stub = { entity: cameraEntity || 'camera.your_ring_intercom' };
     if (doorEntity) stub.open_door_entity = doorEntity;
+    if (dingEntity) stub.ding_entity = dingEntity;
     return stub;
   }
 
@@ -371,7 +481,14 @@ class RingIntercomVideoCard extends HTMLElement {
     if (!config.entity) {
       throw new Error('You need to define an entity (camera.xxx)');
     }
-    this._config = migrateConfig(config);
+    const migrated = migrateConfig(config);
+    if (migrated.preview !== undefined && !PREVIEW_MODES.includes(migrated.preview)) {
+      throw new Error(`preview must be one of: ${PREVIEW_MODES.join(', ')}`);
+    }
+    if (migrated.ding_entity && !DING_DOMAINS.includes(String(migrated.ding_entity).split('.')[0])) {
+      throw new Error('ding_entity must be an event.* or binary_sensor.* entity');
+    }
+    this._config = migrated;
     this._refreshLang();
     this._refreshAudioOnly();
     this._render();
@@ -395,6 +512,7 @@ class RingIntercomVideoCard extends HTMLElement {
     if (rendered && (langChanged || audioOnlyChanged)) {
       this._render();
     }
+    this._checkRing();
   }
 
   _refreshAudioOnly() {
@@ -424,14 +542,17 @@ class RingIntercomVideoCard extends HTMLElement {
             <div class="handset" aria-hidden="true">☎️</div>
             <div class="audio-title">${T('audio_only_title')}</div>
             <div class="audio-hint">${T('audio_only_hint')}</div>
+            <div class="ring-badge" id="ringbadge" hidden>🔔 ${T('ringing')}</div>
             <button class="unblock" id="unblock" hidden>🔊 ${T('audio_unblock')}</button>
             <div class="overlay" id="status">${T('idle')}</div>
             <audio id="remote-audio" autoplay></audio>
           </div>`
       : `
-          <div class="video-wrap">
+          <div class="video-wrap" id="videowrap">
             <video id="video" autoplay playsinline muted></video>
             <div class="overlay" id="status">${T('idle')}</div>
+            <div class="ring-badge" id="ringbadge" hidden>🔔 ${T('ringing')}</div>
+            <div class="tap-hint" id="taphint" hidden>▶ ${T('tap_to_preview')}</div>
             <button class="unblock over-video" id="unblock" hidden>🔊 ${T('audio_unblock')}</button>
           </div>`;
 
@@ -446,6 +567,25 @@ class RingIntercomVideoCard extends HTMLElement {
           position: absolute; top: 8px; left: 8px;
           padding: 4px 8px; background: rgba(0, 0, 0, 0.6);
           color: #fff; font-size: 12px; border-radius: 4px; font-family: monospace;
+        }
+        .ring-badge {
+          position: absolute; top: 8px; right: 8px;
+          padding: 4px 10px; border-radius: 12px; background: #d32f2f;
+          color: #fff; font-size: 13px; font-weight: 700;
+          animation: ring-pulse 1s ease-in-out infinite;
+        }
+        .tap-hint {
+          position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+          padding: 8px 14px; border-radius: 18px; background: rgba(0, 0, 0, 0.55);
+          color: #fff; font-size: 14px; pointer-events: none;
+        }
+        .ring-badge[hidden], .tap-hint[hidden] { display: none; }
+        .video-wrap.tappable { cursor: pointer; }
+        ha-card.ringing { box-shadow: 0 0 0 3px #d32f2f; }
+        ha-card.ringing .start-btn:not(:disabled) { animation: ring-pulse 1s ease-in-out infinite; }
+        @keyframes ring-pulse { 50% { opacity: 0.55; } }
+        @media (prefers-reduced-motion: reduce) {
+          .ring-badge, ha-card.ringing .start-btn:not(:disabled) { animation: none; }
         }
         .audio-wrap {
           position: relative; width: 100%; box-sizing: border-box;
@@ -521,8 +661,15 @@ class RingIntercomVideoCard extends HTMLElement {
     const doorBtn = this.shadowRoot.getElementById('door');
     const hangupBtn = this.shadowRoot.getElementById('hangup');
 
-    startBtn.addEventListener('click', () => this._connect());
-    hangupBtn.addEventListener('click', () => this._teardown());
+    startBtn.addEventListener('click', () => this._pickUp());
+    const videoWrap = this.shadowRoot.getElementById('videowrap');
+    if (videoWrap) {
+      // Tapping the idle picture opens a preview, when previews are enabled.
+      videoWrap.addEventListener('click', () => {
+        if (this._canPreview() && !this._pc && !this._connecting) this._connect({ preview: true });
+      });
+    }
+    hangupBtn.addEventListener('click', () => { this._stopRinging(); this._teardown(); });
     doorBtn.addEventListener('click', () => this._openDoor());
 
     const pttDown = (e) => { e.preventDefault(); this._setMicEnabled(true); pttBtn.classList.add('active'); };
@@ -549,6 +696,202 @@ class RingIntercomVideoCard extends HTMLElement {
 
     if (!resolveOpenDoorAction(this._config)) {
       doorBtn.style.display = 'none';
+    }
+    this._syncRingUi();
+  }
+
+  // ---------- Doorbell & preview ----------
+
+  _canPreview() {
+    return optionOf(this._config, 'preview') !== 'off' && !this._audioOnly;
+  }
+
+  // HA renders cards inside the card editor too. A Ring session opened there
+  // would hold the intercom's only stream while someone edits the YAML.
+  _isEditorPreview() {
+    return this.preview === true || this.editMode === true;
+  }
+
+  _canAutoPreview() {
+    return (
+      this._canPreview() &&
+      !this._isEditorPreview() &&
+      document.visibilityState === 'visible' &&
+      !this._pc &&
+      !this._connecting
+    );
+  }
+
+  _clearTimer(name) {
+    if (this._timers[name]) { clearTimeout(this._timers[name]); delete this._timers[name]; }
+  }
+
+  // Ring indicator + idle tap hint. Pure UI: safe to call at any time.
+  _syncRingUi() {
+    const badge = this.shadowRoot.getElementById('ringbadge');
+    if (badge) badge.hidden = !this._ringing;
+    const card = this.shadowRoot.querySelector('ha-card');
+    if (card) card.classList.toggle('ringing', this._ringing);
+    const idle = !this._pc && !this._connecting;
+    const hint = this.shadowRoot.getElementById('taphint');
+    if (hint) hint.hidden = !(idle && this._canPreview());
+    const wrap = this.shadowRoot.getElementById('videowrap');
+    if (wrap) wrap.classList.toggle('tappable', idle && this._canPreview());
+  }
+
+  // A ring is a change of the ding entity: a new timestamp for an event.*
+  // entity (every press, even two in a row), or a switch to "on" for a
+  // binary_sensor.*. On the first state the card sees (dashboard just opened,
+  // e.g. from a notification) it only rings if that ding is recent.
+  _checkRing() {
+    const id = this._config && this._config.ding_entity;
+    if (!id || !this._hass || !this._hass.states) return;
+    const st = this._hass.states[id];
+    if (!st) return;
+    const key = `${st.state}|${st.last_changed}`;
+    if (key === this._dingKey) return;
+    const firstSeen = this._dingKey === undefined;
+    this._dingKey = key;
+    if (st.state === 'unavailable' || st.state === 'unknown') return;
+    const isBinary = id.startsWith('binary_sensor.');
+    if (isBinary && st.state !== 'on') return;
+
+    const timeoutMs = secondsOption(this._config, 'ring_timeout', 1) * 1000;
+    if (!firstSeen) {
+      this._startRinging(timeoutMs);
+      return;
+    }
+    let since = isBinary ? Date.parse(st.last_changed) : Date.parse(st.state);
+    if (isNaN(since)) since = Date.parse(st.last_changed);
+    if (isNaN(since)) return;
+    const elapsed = Math.max(0, Date.now() - since);
+    if (elapsed < timeoutMs) this._startRinging(timeoutMs - elapsed);
+  }
+
+  _startRinging(durationMs) {
+    // Already talking to the visitor: nothing to announce.
+    if (this._pc && !this._preview) return;
+    this._ringing = true;
+    this._clearTimer('ring');
+    this._timers.ring = setTimeout(() => this._stopRinging(), durationMs);
+    this._syncRingUi();
+    vibrate([300, 150, 300, 150, 300]);
+    if (optionOf(this._config, 'preview') === 'ring' && this._canAutoPreview()) {
+      this._connect({ preview: true });
+    }
+  }
+
+  _stopRinging() {
+    this._clearTimer('ring');
+    if (!this._ringing) return;
+    this._ringing = false;
+    this._syncRingUi();
+  }
+
+  _armPreviewTimer() {
+    this._clearTimer('preview');
+    const ms = secondsOption(this._config, 'preview_timeout', 5) * 1000;
+    this._timers.preview = setTimeout(() => this._stopPreview(), ms);
+  }
+
+  _stopPreview() {
+    this._clearTimer('preview');
+    if (!this._preview) return;
+    this._teardown({ keepStatus: true });
+    this._status(t(this._lang, 'preview_ended'));
+  }
+
+  _handleVisibility() {
+    if (document.visibilityState !== 'visible') {
+      // Nobody is looking: give Ring's stream back. Calls are left alone.
+      if (this._preview) this._stopPreview();
+      return;
+    }
+    const mode = optionOf(this._config, 'preview');
+    if (!this._canAutoPreview()) return;
+    if ((mode === 'ring' && this._ringing) || (mode === 'visible' && this._inView)) {
+      this._connect({ preview: true });
+    }
+  }
+
+  _observeVisibility() {
+    if (this._io || typeof IntersectionObserver === 'undefined') return;
+    this._io = new IntersectionObserver((entries) => {
+      const inView = entries.some((e) => e.isIntersecting);
+      if (inView === this._inView) return;
+      this._inView = inView;
+      if (!inView) {
+        if (this._preview) this._stopPreview();
+      } else if (optionOf(this._config, 'preview') === 'visible' && this._canAutoPreview()) {
+        this._connect({ preview: true });
+      }
+    }, { threshold: 0.5 });
+    this._io.observe(this);
+  }
+
+  connectedCallback() {
+    document.addEventListener('visibilitychange', this._onVisibility);
+    this._observeVisibility();
+  }
+
+  // "Pick up": upgrade a running preview in place, or start a call.
+  _pickUp() {
+    this._stopRinging();
+    if (this._preview && this._pc) return this._upgradeToCall();
+    return this._connect();
+  }
+
+  // The preview offered a sendrecv audio m-line with no track, so turning it
+  // into a call is a replaceTrack() on that sender plus unmuting the video:
+  // no renegotiation, no second Ring session, no black frame in between.
+  async _upgradeToCall() {
+    const T = (key) => t(this._lang, key);
+    const pc = this._pc;
+    if (!this._preview || !pc) return;
+    this._preview = false;
+    this._clearTimer('preview');
+    const startBtn = this.shadowRoot.getElementById('start');
+    if (startBtn) startBtn.disabled = true;
+    // Still inside the click that picked up: the user activation needed for
+    // audible playback is present now, before any await.
+    this._unmuteRemoteVideo();
+    this._micError = null;
+    const stream = await this._acquireMic();
+    if (this._pc !== pc) {
+      // Hung up while the microphone prompt was open.
+      if (stream) stream.getTracks().forEach((tr) => tr.stop());
+      return;
+    }
+    if (stream) {
+      const track = stream.getAudioTracks()[0];
+      track.enabled = false;
+      const audio = pc.getTransceivers().find((tr) => tr.receiver.track && tr.receiver.track.kind === 'audio');
+      try {
+        await audio.sender.replaceTrack(track);
+        this._localStream = stream;
+      } catch (err) {
+        console.warn(LOG_PREFIX, 'replaceTrack failed, continuing listen-only:', err);
+        stream.getTracks().forEach((tr) => tr.stop());
+        this._micError = 'mic_unavailable';
+      }
+    }
+    if (this._connected) {
+      this._status(`${T('pc_state')} ${pc.connectionState}`);
+      this._applyCallUi();
+    }
+  }
+
+  // Push-to-talk readiness once a call (not a preview) is connected.
+  _applyCallUi() {
+    const T = (key) => t(this._lang, key);
+    const pttBtn = this.shadowRoot.getElementById('ptt');
+    if (this._localStream) {
+      pttBtn.disabled = false;
+      pttBtn.classList.add('ready');
+    } else {
+      // Leave the button dead, but say why: a silent dead button reads
+      // as a broken card to someone who only wanted to talk back.
+      this._status(T(this._micError || 'mic_unavailable'));
     }
   }
 
@@ -687,11 +1030,13 @@ class RingIntercomVideoCard extends HTMLElement {
     }
   }
 
-  async _connect() {
+  async _connect({ preview = false } = {}) {
     const T = (key) => t(this._lang, key);
-    if (this._connecting || this._connected) return;
+    if (this._connecting || this._pc) return;
     this._connecting = true;
     this._refreshAudioOnly();
+    // No picture to look at on the audio-only intercom: never preview it.
+    this._preview = preview && !this._audioOnly;
     this._hideAudioUnblock();
     // Every call starts muted; _unmuteRemoteVideo() takes it from there.
     const remoteVideo = this.shadowRoot.getElementById('video');
@@ -703,14 +1048,17 @@ class RingIntercomVideoCard extends HTMLElement {
     const startBtn = this.shadowRoot.getElementById('start');
     const hangupBtn = this.shadowRoot.getElementById('hangup');
     const doorBtn = this.shadowRoot.getElementById('door');
-    startBtn.disabled = true;
+    // During a preview "Pick up" stays available: it upgrades the session.
+    startBtn.disabled = !this._preview;
     hangupBtn.disabled = false;
     if (resolveOpenDoorAction(this._config)) doorBtn.disabled = false;
+    this._syncRingUi();
     try {
       // A missing microphone is not a reason to abandon the call. Without it
       // the intercom still carries video and the visitor's voice -- most of
-      // what the card is for. Only push-to-talk is lost.
-      this._localStream = await this._acquireMic();
+      // what the card is for. Only push-to-talk is lost. A preview does not
+      // ask for the microphone at all.
+      this._localStream = this._preview ? null : await this._acquireMic();
       if (this._localStream) {
         this._localStream.getAudioTracks().forEach((t) => (t.enabled = false));
       }
@@ -718,6 +1066,10 @@ class RingIntercomVideoCard extends HTMLElement {
       const audioTrack = this._localStream && this._localStream.getAudioTracks()[0];
       if (audioTrack) {
         this._pc.addTransceiver(audioTrack, { direction: 'sendrecv', streams: [this._localStream] });
+      } else if (this._preview) {
+        // sendrecv with no track yet: picking up attaches the microphone with
+        // replaceTrack(), which needs no renegotiation.
+        this._pc.addTransceiver('audio', { direction: 'sendrecv' });
       } else {
         // Still offer an audio m-line. Ring mirrors what we offer, so dropping
         // it would silence the incoming direction too.
@@ -761,7 +1113,7 @@ class RingIntercomVideoCard extends HTMLElement {
         // tries to unmute. Wait until the element is really running: tracks
         // attach one at a time and each attach interrupts the previous play(),
         // so that promise is not a reliable "we are playing" signal.
-        if (!this._audioOnly && ev.track.kind === 'audio') {
+        if (!this._audioOnly && !this._preview && ev.track.kind === 'audio') {
           const unmute = () => {
             if (this._pc && this._pc === pcAtAttach) this._unmuteRemoteVideo();
           };
@@ -774,15 +1126,8 @@ class RingIntercomVideoCard extends HTMLElement {
         this._status(`${T('pc_state')} ${this._pc.connectionState}`);
         if (this._pc.connectionState === 'connected') {
           this._connected = true;
-          const pttBtn = this.shadowRoot.getElementById('ptt');
-          if (this._localStream) {
-            pttBtn.disabled = false;
-            pttBtn.classList.add('ready');
-          } else {
-            // Leave the button dead, but say why: a silent dead button reads
-            // as a broken card to someone who only wanted to talk back.
-            this._status(T(this._micError || 'mic_unavailable'));
-          }
+          if (this._preview) this._status(T('preview'));
+          else this._applyCallUi();
         } else if (['failed', 'disconnected', 'closed'].includes(this._pc.connectionState)) {
           // 'failed' is a diagnosis worth reading; the teardown text would
           // replace it with a generic "Disconnected".
@@ -803,6 +1148,7 @@ class RingIntercomVideoCard extends HTMLElement {
         (msg) => this._onSignalMessage(msg),
         { type: 'camera/webrtc/offer', entity_id: this._config.entity, offer: this._pc.localDescription.sdp }
       );
+      if (this._preview) this._armPreviewTimer();
     } catch (err) {
       this._status(`${T('error_prefix')} ${err.message}`);
       console.error(LOG_PREFIX, 'Error:', err);
@@ -880,6 +1226,8 @@ class RingIntercomVideoCard extends HTMLElement {
     if (this._localStream) { this._localStream.getTracks().forEach((t) => t.stop()); this._localStream = null; }
     this._sessionId = null;
     this._pendingCandidates = [];
+    this._preview = false;
+    this._clearTimer('preview');
     this._hideAudioUnblock();
     const pttBtn = this.shadowRoot.getElementById('ptt');
     if (pttBtn) { pttBtn.disabled = true; pttBtn.classList.remove('ready', 'active'); }
@@ -892,9 +1240,13 @@ class RingIntercomVideoCard extends HTMLElement {
     if (!keepStatus) {
       this._status(wasConnected ? T('hung_up') : T('disconnected'));
     }
+    this._syncRingUi();
   }
 
   disconnectedCallback() {
+    document.removeEventListener('visibilitychange', this._onVisibility);
+    if (this._io) { this._io.disconnect(); this._io = null; this._inView = false; }
+    this._stopRinging();
     this._teardown();
   }
 }
@@ -950,7 +1302,8 @@ class RingIntercomVideoCardEditor extends HTMLElement {
     }
     this._lang = detectLanguage(this._hass, this._config.language);
     this._form.hass = this._hass;
-    this._form.data = this._config;
+    // Defaults are shown in the form but never written back (see _valueChanged).
+    this._form.data = { ...DEFAULTS, ...this._config };
     this._form.schema = this._buildSchema();
     this._form.computeLabel = (schema) => this._label(schema);
     this._form.computeHelper = (schema) => this._helper(schema);
@@ -970,6 +1323,18 @@ class RingIntercomVideoCardEditor extends HTMLElement {
       // Not required, so HA shows a clear button: cleared = follow HA's language.
       { name: 'language', selector: { select: { mode: 'dropdown', options: languageOptions } } },
       { name: 'video_max_height', selector: { text: {} } },
+      { name: 'ding_entity', selector: { entity: { domain: DING_DOMAINS } } },
+      { name: 'ring_timeout', selector: { number: { min: 5, max: 120, step: 5, mode: 'box', unit_of_measurement: 's' } } },
+      {
+        name: 'preview',
+        selector: {
+          select: {
+            mode: 'dropdown',
+            options: PREVIEW_MODES.map((value) => ({ value, label: this._T(`editor_preview_${value}`) })),
+          },
+        },
+      },
+      { name: 'preview_timeout', selector: { number: { min: 10, max: 600, step: 5, mode: 'box', unit_of_measurement: 's' } } },
       {
         type: 'expandable',
         name: 'open_door_action',
@@ -990,6 +1355,10 @@ class RingIntercomVideoCardEditor extends HTMLElement {
       open_door_entity: 'editor_door_label',
       language: 'editor_language_label',
       video_max_height: 'editor_max_height_label',
+      ding_entity: 'editor_ding_label',
+      ring_timeout: 'editor_ring_timeout_label',
+      preview: 'editor_preview_label',
+      preview_timeout: 'editor_preview_timeout_label',
       service: 'editor_service_label',
       entity_id: 'editor_action_entity_label',
     };
@@ -1002,6 +1371,10 @@ class RingIntercomVideoCardEditor extends HTMLElement {
       open_door_entity: 'editor_door_help',
       language: 'editor_language_help',
       video_max_height: 'editor_max_height_help',
+      ding_entity: 'editor_ding_help',
+      ring_timeout: 'editor_ring_timeout_help',
+      preview: 'editor_preview_help',
+      preview_timeout: 'editor_preview_timeout_help',
       service: 'editor_advanced_help',
       entity_id: 'editor_action_entity_help',
     };
@@ -1015,6 +1388,8 @@ class RingIntercomVideoCardEditor extends HTMLElement {
     const isEmpty = (v) => v === undefined || v === null || v === '';
     const out = { ...value };
     Object.keys(out).forEach((k) => { if (isEmpty(out[k])) delete out[k]; });
+    // A value equal to its default is noise in the YAML.
+    Object.keys(DEFAULTS).forEach((k) => { if (out[k] === DEFAULTS[k]) delete out[k]; });
     if (out.open_door_action && typeof out.open_door_action === 'object') {
       const action = { ...out.open_door_action };
       Object.keys(action).forEach((k) => { if (isEmpty(action[k])) delete action[k]; });
@@ -1040,7 +1415,7 @@ window.customCards = window.customCards || [];
 window.customCards.push({
   type: CARD_TAG,
   name: 'Ring Intercom Video Card',
-  description: 'Two-way audio + video card for Ring Intercom Video (audio-only intercom supported, experimental)',
+  description: 'Two-way audio + video card for Ring Intercom Video, with doorbell indicator and optional preview (audio-only intercom supported, experimental)',
   preview: false,
   documentationURL: 'https://github.com/cmos486/ring-intercom-video-card',
 });

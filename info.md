@@ -8,6 +8,7 @@ Custom Lovelace card with **two-way audio + video** for Ring Intercom Video.
 - 🎤 Two-way audio with push-to-talk
 - 🔓 Open door button (Ring's `button.*` opener, a `lock.*`, or any custom service)
 - 📵 Hang up button
+- 🔔 Doorbell indicator (`ding_entity`) and optional preview before picking up (`preview`, off by default)
 - 🛠 Visual editor (native Home Assistant form)
 - 🌍 Multi-language UI (Spanish, English, Catalan, French) with auto-detection
 - ☎️ Audio-only intercom support (experimental)
