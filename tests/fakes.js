@@ -144,6 +144,14 @@
     },
   });
 
+  // Count microphone requests: a preview must never ask for the microphone.
+  window.__gumCalls = 0;
+  if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+    const realGum = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = (c) => { window.__gumCalls += 1; return realGum(c); };
+  }
+
+  const OLD = '2026-01-01T10:00:00.000+00:00';
   window.VIDEO_STATES = {
     'camera.entree_intercom': {
       entity_id: 'camera.entree_intercom',
@@ -151,6 +159,22 @@
       attributes: { device_kind: 'intercom_handset_video', friendly_name: 'Entrée' },
     },
     'button.entree_open_door': { entity_id: 'button.entree_open_door', state: 'unknown', attributes: {} },
+    // Doorbell as the Ring integration exposes it: an event entity whose
+    // state is the timestamp of the last ring.
+    'event.entree_ding': {
+      entity_id: 'event.entree_ding',
+      state: OLD,
+      last_changed: OLD,
+      attributes: { device_class: 'doorbell', event_type: 'ring', event_types: ['ring'] },
+    },
+    // Doorbell as Ring Intercom Plus exposes it: a binary sensor that stays
+    // "on" for a while after each ring.
+    'binary_sensor.entree_hall_ding': {
+      entity_id: 'binary_sensor.entree_hall_ding',
+      state: 'off',
+      last_changed: OLD,
+      attributes: { device_class: 'occupancy' },
+    },
   };
 
   window.AUDIO_STATES = {
@@ -162,9 +186,27 @@
     'button.hall_open_door': { entity_id: 'button.hall_open_door', state: 'unknown', attributes: {} },
   };
 
+  // Simulate HA pushing a new state: a fresh hass object, like the frontend.
+  window.setStates = (patch) => {
+    const now = new Date().toISOString();
+    const states = { ...window.__hassOpts.states };
+    for (const [id, st] of Object.entries(patch)) {
+      states[id] = { entity_id: id, attributes: {}, last_changed: now, ...(states[id] || {}), ...st, ...(st.last_changed ? {} : { last_changed: now }) };
+    }
+    window.__hassOpts = { ...window.__hassOpts, states };
+    window.card.hass = window.makeHass(window.__hassOpts);
+  };
+
+  // A ring on the event entity: its state becomes "now".
+  window.ringEvent = (id = 'event.entree_ding') => {
+    const now = new Date().toISOString();
+    window.setStates({ [id]: { state: now, last_changed: now } });
+  };
+
   window.mountCard = (config, hassOpts) => {
     const card = document.createElement('ring-intercom-video-card');
     card.setConfig(config);
+    window.__hassOpts = hassOpts || {};
     card.hass = window.makeHass(hassOpts);
     document.body.appendChild(card);
     window.card = card;
