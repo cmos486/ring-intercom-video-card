@@ -105,10 +105,33 @@
     return peak;
   };
 
-  window.makeHass = ({ language = 'en', states = {} } = {}) => ({
+  // The HA Companion app's external bus, as the HA frontend exposes it on
+  // hass.auth.external. Records what the card sends so tests can assert on it.
+  window.__appBus = { sent: [], fired: [], startError: null, capabilities: { two_way_audio: true } };
+
+  window.makeHass = ({ language = 'en', states = {}, appMic = false } = {}) => ({
     language,
     locale: { language },
     states,
+    ...(appMic
+      ? {
+          auth: {
+            external: {
+              config: { webrtc: { hasCameraMicrophoneStream: true } },
+              sendMessage: async (msg) => {
+                window.__appBus.sent.push(msg);
+                if (window.__appBus.startError) throw window.__appBus.startError;
+                return { session_id: 'app-mic-session' };
+              },
+              fireMessage: (msg) => window.__appBus.fired.push(msg),
+            },
+          },
+          callWS: async (msg) => {
+            if (msg.type !== 'camera/capabilities') throw new Error(`unexpected ${msg.type}`);
+            return { frontend_stream_types: ['web_rtc'], ...window.__appBus.capabilities };
+          },
+        }
+      : {}),
     callService: async (domain, service, data) => {
       window.__serviceCalls.push({ domain, service, data });
     },
