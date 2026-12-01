@@ -62,6 +62,12 @@ const TRANSLATIONS = {
     mic_insecure: 'Solo escucha: el microfono necesita HTTPS',
     mic_denied: 'Solo escucha: permiso de microfono denegado',
     mic_unavailable: 'Solo escucha: microfono no disponible',
+    mic_app_connecting: 'Conectando el microfono de la app...',
+    mic_app_talking: 'Hablando (microfono de la app)',
+    mic_app_failed: 'No se pudo usar el microfono de la app',
+    mic_app_ready_off: 'Microfono de la app apagado',
+    ptt_tap: 'PULSA PARA HABLAR',
+    ptt_tap_stop: 'PULSA PARA PARAR',
     audio_unblock: 'Pulsa para activar el audio',
     audio_only_title: 'Intercomunicador de audio',
     audio_only_hint: 'Este dispositivo no tiene camara',
@@ -104,6 +110,12 @@ const TRANSLATIONS = {
     mic_insecure: 'Listen only: microphone needs HTTPS',
     mic_denied: 'Listen only: microphone permission denied',
     mic_unavailable: 'Listen only: microphone unavailable',
+    mic_app_connecting: 'Connecting the app microphone...',
+    mic_app_talking: 'Talking (app microphone)',
+    mic_app_failed: 'Could not use the app microphone',
+    mic_app_ready_off: 'App microphone off',
+    ptt_tap: 'TAP TO TALK',
+    ptt_tap_stop: 'TAP TO STOP',
     audio_unblock: 'Tap to enable audio',
     audio_only_title: 'Audio intercom',
     audio_only_hint: 'This device has no camera',
@@ -145,6 +157,12 @@ const TRANSLATIONS = {
     mic_insecure: 'Nomes escolta: el microfon necessita HTTPS',
     mic_denied: 'Nomes escolta: permis de microfon denegat',
     mic_unavailable: 'Nomes escolta: microfon no disponible',
+    mic_app_connecting: 'Connectant el microfon de l\'app...',
+    mic_app_talking: 'Parlant (microfon de l\'app)',
+    mic_app_failed: 'No s\'ha pogut usar el microfon de l\'app',
+    mic_app_ready_off: 'Microfon de l\'app apagat',
+    ptt_tap: 'TOCA PER PARLAR',
+    ptt_tap_stop: 'TOCA PER ATURAR',
     audio_unblock: "Prem per activar l'audio",
     audio_only_title: "Intercomunicador d'audio",
     audio_only_hint: 'Aquest dispositiu no te camera',
@@ -186,6 +204,12 @@ const TRANSLATIONS = {
     mic_insecure: 'Écoute seule : le micro nécessite HTTPS',
     mic_denied: 'Écoute seule : accès au micro refusé',
     mic_unavailable: 'Écoute seule : micro indisponible',
+    mic_app_connecting: 'Connexion du micro de l\'app...',
+    mic_app_talking: 'Vous parlez (micro de l\'app)',
+    mic_app_failed: 'Impossible d\'utiliser le micro de l\'app',
+    mic_app_ready_off: 'Micro de l\'app coupé',
+    ptt_tap: 'APPUYER POUR PARLER',
+    ptt_tap_stop: 'APPUYER POUR ARRÊTER',
     audio_unblock: 'Toucher pour activer le son',
     audio_only_title: 'Interphone audio',
     audio_only_hint: 'Cet appareil n\'a pas de caméra',
@@ -525,8 +549,20 @@ class RingIntercomVideoCard extends HTMLElement {
     hangupBtn.addEventListener('click', () => this._teardown());
     doorBtn.addEventListener('click', () => this._openDoor());
 
-    const pttDown = (e) => { e.preventDefault(); this._setMicEnabled(true); pttBtn.classList.add('active'); };
-    const pttUp = (e) => { e.preventDefault(); this._setMicEnabled(false); pttBtn.classList.remove('active'); };
+    // With the app's microphone the button is a toggle, not push-to-talk: the
+    // app needs a few seconds to open its own session, so holding is not viable.
+    const pttDown = (e) => {
+      e.preventDefault();
+      if (this._appMic) { this._toggleAppMic(); return; }
+      this._setMicEnabled(true);
+      pttBtn.classList.add('active');
+    };
+    const pttUp = (e) => {
+      e.preventDefault();
+      if (this._appMic) return;
+      this._setMicEnabled(false);
+      pttBtn.classList.remove('active');
+    };
     pttBtn.addEventListener('mousedown', pttDown);
     pttBtn.addEventListener('mouseup', pttUp);
     pttBtn.addEventListener('mouseleave', pttUp);
@@ -687,6 +723,112 @@ class RingIntercomVideoCard extends HTMLElement {
     }
   }
 
+  // The HA Companion app can stream the microphone to the camera itself, in a
+  // separate WebRTC session (HA frontend 2026.11+ with a recent app). That is
+  // the only route to a working microphone when HA is reached over plain HTTP,
+  // where the WebView does not expose getUserMedia. Returns the app's external
+  // bus, or null when this is not such an app.
+  _appBus() {
+    const bus = this._hass && this._hass.auth && this._hass.auth.external;
+    const webrtc = bus && bus.config && bus.config.webrtc;
+    return webrtc && webrtc.hasCameraMicrophoneStream ? bus : null;
+  }
+
+  // Only a fallback: used when the browser has no getUserMedia at all, and only
+  // when Home Assistant itself reports two-way audio as usable for this camera
+  // (backend capability declared and the Labs feature enabled).
+  async _appMicSupported() {
+    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) return false;
+    if (!this._appBus() || typeof this._hass.callWS !== 'function') return false;
+    try {
+      const caps = await this._hass.callWS({ type: 'camera/capabilities', entity_id: this._config.entity });
+      return Boolean(caps && caps.two_way_audio);
+    } catch (err) {
+      console.warn(LOG_PREFIX, 'camera/capabilities failed, no app microphone:', err);
+      return false;
+    }
+  }
+
+  _setPttLabel(key) {
+    const pttBtn = this.shadowRoot.getElementById('ptt');
+    if (pttBtn) pttBtn.textContent = t(this._lang, key);
+  }
+
+  async _toggleAppMic() {
+    const T = (key) => t(this._lang, key);
+    const bus = this._appBus();
+    if (!bus || !this._connected) return;
+    if (this._appMicSession || this._appMicStarting) {
+      this._stopAppMic();
+      this._status(T('mic_app_ready_off'));
+      return;
+    }
+    const pttBtn = this.shadowRoot.getElementById('ptt');
+    const request = ++this._appMicRequest;
+    this._appMicStarting = true;
+    pttBtn.classList.add('active');
+    this._setPttLabel('ptt_tap_stop');
+    this._status(T('mic_app_connecting'));
+    try {
+      const res = await bus.sendMessage({
+        type: 'webrtc/stream/start',
+        payload: { stream_type: 'microphone', entity_id: this._config.entity },
+      });
+      // Stopped, hung up or replaced while the app was connecting.
+      if (request !== this._appMicRequest) {
+        try { bus.fireMessage({ type: 'webrtc/stream/stop', payload: { session_id: res.session_id } }); } catch (_) {}
+        return;
+      }
+      this._appMicStarting = false;
+      this._appMicSession = res.session_id;
+      this._appStoppedListener = (ev) => this._onAppStreamStopped(ev);
+      window.addEventListener('webrtc-stream-stopped', this._appStoppedListener);
+      this._status(T('mic_app_talking'));
+    } catch (err) {
+      if (request !== this._appMicRequest) return;
+      this._appMicStarting = false;
+      pttBtn.classList.remove('active');
+      this._setPttLabel('ptt_tap');
+      this._status(this._appMicErrorText(err));
+      console.warn(LOG_PREFIX, 'App microphone failed:', err);
+    }
+  }
+
+  _appMicErrorText(err) {
+    const T = (key) => t(this._lang, key);
+    if (err && err.code === 'microphone_denied') return T('mic_denied');
+    const detail = err && err.message ? `: ${err.message}` : '';
+    return `${T('mic_app_failed')}${detail}`;
+  }
+
+  // The app ended the session by itself (went to the background, connection
+  // lost...). Nothing to stop on the app side any more.
+  _onAppStreamStopped(ev) {
+    const detail = ev && ev.detail;
+    if (!detail || detail.session_id !== this._appMicSession) return;
+    this._stopAppMic({ notifyApp: false });
+    this._status(this._appMicErrorText(detail));
+  }
+
+  _stopAppMic({ notifyApp = true } = {}) {
+    // Invalidate any start still waiting on the app.
+    this._appMicRequest++;
+    const sessionId = this._appMicSession;
+    this._appMicSession = null;
+    this._appMicStarting = false;
+    if (this._appStoppedListener) {
+      window.removeEventListener('webrtc-stream-stopped', this._appStoppedListener);
+      this._appStoppedListener = null;
+    }
+    const bus = this._appBus();
+    if (notifyApp && sessionId && bus) {
+      try { bus.fireMessage({ type: 'webrtc/stream/stop', payload: { session_id: sessionId } }); } catch (_) {}
+    }
+    const pttBtn = this.shadowRoot.getElementById('ptt');
+    if (pttBtn) pttBtn.classList.remove('active');
+    if (this._appMic) this._setPttLabel('ptt_tap');
+  }
+
   async _connect() {
     const T = (key) => t(this._lang, key);
     if (this._connecting || this._connected) return;
@@ -699,6 +841,10 @@ class RingIntercomVideoCard extends HTMLElement {
     this._sessionId = null;
     this._pendingCandidates = [];
     this._micError = null;
+    this._appMic = false;
+    this._appMicSession = null;
+    this._appMicStarting = false;
+    this._appMicRequest = this._appMicRequest || 0;
     this._status(T('connecting'));
     const startBtn = this.shadowRoot.getElementById('start');
     const hangupBtn = this.shadowRoot.getElementById('hangup');
@@ -711,6 +857,10 @@ class RingIntercomVideoCard extends HTMLElement {
       // the intercom still carries video and the visitor's voice -- most of
       // what the card is for. Only push-to-talk is lost.
       this._localStream = await this._acquireMic();
+      if (!this._localStream && (this._micError === 'mic_insecure' || this._micError === 'mic_unavailable')) {
+        this._appMic = await this._appMicSupported();
+        if (this._appMic) this._micError = null;
+      }
       if (this._localStream) {
         this._localStream.getAudioTracks().forEach((t) => (t.enabled = false));
       }
@@ -775,7 +925,12 @@ class RingIntercomVideoCard extends HTMLElement {
         if (this._pc.connectionState === 'connected') {
           this._connected = true;
           const pttBtn = this.shadowRoot.getElementById('ptt');
-          if (this._localStream) {
+          if (this._appMic) {
+            // Same button, toggle behaviour: the app owns the microphone.
+            pttBtn.disabled = false;
+            pttBtn.classList.add('ready');
+            this._setPttLabel('ptt_tap');
+          } else if (this._localStream) {
             pttBtn.disabled = false;
             pttBtn.classList.add('ready');
           } else {
@@ -878,6 +1033,9 @@ class RingIntercomVideoCard extends HTMLElement {
     if (this._unsubscribe) { try { this._unsubscribe(); } catch (_) {} this._unsubscribe = null; }
     if (this._pc) { try { this._pc.close(); } catch (_) {} this._pc = null; }
     if (this._localStream) { this._localStream.getTracks().forEach((t) => t.stop()); this._localStream = null; }
+    this._stopAppMic();
+    this._appMic = false;
+    this._setPttLabel('ptt_button');
     this._sessionId = null;
     this._pendingCandidates = [];
     this._hideAudioUnblock();

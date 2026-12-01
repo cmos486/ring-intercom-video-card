@@ -122,6 +122,133 @@ test('audio-only surface is translated to French', async () => {
   await page.close();
 });
 
+// ---------- App microphone (HA Companion app over plain HTTP) ----------
+
+// A page where the WebView has no getUserMedia, like http://192.168.x.x:8123.
+async function openInsecurePage() {
+  const page = await browser.newPage();
+  const errors = [];
+  page.on('pageerror', (err) => errors.push(err.message));
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'mediaDevices', { value: undefined, configurable: true });
+  });
+  await page.goto(baseUrl);
+  await page.waitForFunction(() => customElements.get('ring-intercom-video-card'));
+  page.errors = errors;
+  return page;
+}
+
+// The push-to-talk button reacts to mouse/touch events, not to click().
+const tapPtt = (page) =>
+  page.evaluate(() => {
+    const b = window.card.shadowRoot.getElementById('ptt');
+    b.dispatchEvent(new MouseEvent('mousedown'));
+    b.dispatchEvent(new MouseEvent('mouseup'));
+  });
+
+const mountAppCard = (page, hassOpts = { appMic: true }) =>
+  page.evaluate((opts) => window.mountCard({ entity: 'camera.entree_intercom' }, { language: 'en', states: window.VIDEO_STATES, ...opts }), hassOpts);
+
+const pttState = (page) =>
+  page.evaluate(() => {
+    const b = window.card.shadowRoot.getElementById('ptt');
+    return { disabled: b.disabled, active: b.classList.contains('active'), text: b.textContent.trim() };
+  });
+
+test('app microphone: without getUserMedia the button talks through the app', async () => {
+  const page = await openInsecurePage();
+  await mountAppCard(page);
+  await click(page, 'start');
+  await waitForCall(page);
+  assert.deepEqual(await pttState(page), { disabled: false, active: false, text: 'TAP TO TALK' });
+
+  await tapPtt(page);
+  await page.waitForFunction(() => window.__appBus.sent.length === 1);
+  assert.deepEqual(await page.evaluate(() => window.__appBus.sent[0]), {
+    type: 'webrtc/stream/start',
+    payload: { stream_type: 'microphone', entity_id: 'camera.entree_intercom' },
+  });
+  await page.waitForFunction(() => window.card._appMicSession === 'app-mic-session');
+  assert.equal(await statusText(page), 'Talking (app microphone)');
+  assert.deepEqual(await pttState(page), { disabled: false, active: true, text: 'TAP TO STOP' });
+
+  await tapPtt(page);
+  assert.deepEqual(await page.evaluate(() => window.__appBus.fired), [
+    { type: 'webrtc/stream/stop', payload: { session_id: 'app-mic-session' } },
+  ]);
+  assert.deepEqual(await pttState(page), { disabled: false, active: false, text: 'TAP TO TALK' });
+  // The card's own call never carried a microphone track.
+  assert.equal(await page.evaluate(() => window.card._localStream), null);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test('app microphone: hanging up while talking stops the app session', async () => {
+  const page = await openInsecurePage();
+  await mountAppCard(page);
+  await click(page, 'start');
+  await waitForCall(page);
+  await tapPtt(page);
+  await page.waitForFunction(() => window.card._appMicSession);
+  await click(page, 'hangup');
+  assert.deepEqual(await page.evaluate(() => window.__appBus.fired), [
+    { type: 'webrtc/stream/stop', payload: { session_id: 'app-mic-session' } },
+  ]);
+  assert.equal((await pttState(page)).text, 'PUSH TO TALK');
+  await page.close();
+});
+
+test('app microphone: not used when HA reports two-way audio unavailable (Labs off)', async () => {
+  const page = await openInsecurePage();
+  await page.evaluate(() => { window.__appBus.capabilities = { two_way_audio: false }; });
+  await mountAppCard(page);
+  await click(page, 'start');
+  await waitForCall(page);
+  assert.equal((await pttState(page)).disabled, true);
+  assert.equal(await statusText(page), 'Listen only: microphone unavailable');
+  assert.equal(await page.evaluate(() => window.__appBus.sent.length), 0);
+  await page.close();
+});
+
+test('app microphone: not used when the app does not offer it', async () => {
+  const page = await openInsecurePage();
+  await mountAppCard(page, {});
+  await click(page, 'start');
+  await waitForCall(page);
+  assert.equal((await pttState(page)).disabled, true);
+  assert.equal(await statusText(page), 'Listen only: microphone unavailable');
+  await page.close();
+});
+
+test('app microphone: a denied permission is reported and the button recovers', async () => {
+  const page = await openInsecurePage();
+  await page.evaluate(() => { window.__appBus.startError = { code: 'microphone_denied', message: 'denied' }; });
+  await mountAppCard(page);
+  await click(page, 'start');
+  await waitForCall(page);
+  await tapPtt(page);
+  await page.waitForFunction(() => window.card.shadowRoot.getElementById('status').textContent === 'Listen only: microphone permission denied');
+  assert.deepEqual(await pttState(page), { disabled: false, active: false, text: 'TAP TO TALK' });
+  await page.close();
+});
+
+test('app microphone: a session the app ends by itself resets the button', async () => {
+  const page = await openInsecurePage();
+  await mountAppCard(page);
+  await click(page, 'start');
+  await waitForCall(page);
+  await tapPtt(page);
+  await page.waitForFunction(() => window.card._appMicSession);
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('webrtc-stream-stopped', {
+    detail: { session_id: 'app-mic-session', code: 'interrupted', message: 'App went to the background' },
+  })));
+  assert.match(await statusText(page), /^Could not use the app microphone/);
+  assert.deepEqual(await pttState(page), { disabled: false, active: false, text: 'TAP TO TALK' });
+  // The app already ended it: the card must not send a stop for a dead session.
+  assert.deepEqual(await page.evaluate(() => window.__appBus.fired), []);
+  await page.close();
+});
+
 // ---------- Calls (regression: unchanged behaviour) ----------
 
 test('video call: video plays, Ring audio arrives, push-to-talk sends the mic', async () => {

@@ -64,6 +64,17 @@ So the card works over plain HTTP — you just can't talk back. For two-way audi
 - 🏠 Nabu Casa Home Assistant Cloud (HTTPS automatic)
 - 🔐 A reverse proxy with Let's Encrypt (nginx, Caddy, Traefik, Nginx Proxy Manager...)
 - 🔒 Native HA HTTPS with a valid certificate
+- 📱 The **Home Assistant Companion app** with its own microphone stream (below)
+
+#### 📱 Talking over plain HTTP from the Companion app
+
+Newer versions of the Companion app can stream the microphone to a camera themselves, so no secure context is needed. When the browser has no microphone and all of these hold, the push-to-talk button turns into a **tap to talk / tap to stop** toggle that uses the app's microphone:
+
+- Home Assistant **2026.11** or newer (frontend `20261028.2`+), and a Companion app version that supports it (iOS **2026.10.3**+)
+- The ring-intercom-video integration version that declares native two-way audio (it reports the `two_way_audio` camera capability)
+- The **Two-way audio** feature enabled in *Settings → System → Labs*
+
+The card checks the camera's `camera/capabilities` first, so if any of this is missing it behaves exactly as before. The app opens a second, microphone-only WebRTC session with the intercom next to the card's own call. It is a toggle, not hold-to-talk, because that session takes a moment to start. The app ends it by itself if it goes to the background, and the card then shows a message and re-arms the button.
 
 ### 📋 Other requirements
 
@@ -451,7 +462,7 @@ The call is fine — the browser just won't hand over a microphone. The card tel
 
 | Message | Cause | Fix |
 |---|---|---|
-| `Listen only: microphone needs HTTPS` | HA served over plain HTTP, so it isn't a secure context | Switch to HTTPS (Nabu Casa, Let's Encrypt, etc.) |
+| `Listen only: microphone needs HTTPS` | HA served over plain HTTP, so it isn't a secure context | Switch to HTTPS (Nabu Casa, Let's Encrypt, etc.), or use the Companion app with [its own microphone](#-talking-over-plain-http-from-the-companion-app) |
 | `Listen only: microphone permission denied` | You denied permission for this site | Click the lock/info icon in the address bar and reset site permissions |
 | `Listen only: microphone unavailable` | No microphone on the device, or it's held by another app | Check your OS audio input settings |
 
