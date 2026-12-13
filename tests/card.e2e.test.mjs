@@ -709,3 +709,80 @@ test('preview: off from YAML (boolean false) and an empty preview are accepted',
   assert.deepEqual(res, ['off', 'unset', 'unset']);
   await page.close();
 });
+
+// ---------- Review fixes, second pass (#9) ----------
+
+test('setConfig never mutates the config HA passes in (frozen config with preview: off)', async () => {
+  const page = await openPage();
+  const res = await page.evaluate(() => {
+    const cfg = Object.freeze({ entity: 'camera.entree_intercom', preview: false });
+    const c = document.createElement('ring-intercom-video-card');
+    try { c.setConfig(cfg); } catch (e) { return `error: ${e.message}`; }
+    return { preview: c._config.preview, original: cfg.preview };
+  });
+  assert.deepEqual(res, { preview: 'off', original: false });
+  await page.close();
+});
+
+test('the very first ring of a new doorbell (unknown → event) rings; unavailable → value does not', async () => {
+  const page = await openPage();
+  await page.evaluate(() => {
+    window.VIDEO_STATES['event.entree_ding'] = { ...window.VIDEO_STATES['event.entree_ding'], state: 'unknown' };
+    window.VIDEO_STATES['binary_sensor.entree_hall_ding'] = { ...window.VIDEO_STATES['binary_sensor.entree_hall_ding'], state: 'unknown' };
+  });
+  await mount(page, { ...VIDEO_CFG, ding_entity: 'event.entree_ding' });
+  await page.evaluate(() => window.ringEvent());
+  assert.equal(await ringing(page), true, 'unknown → first event must ring');
+  await page.close();
+
+  const page2 = await openPage();
+  await page2.evaluate(() => {
+    window.VIDEO_STATES['binary_sensor.entree_hall_ding'] = { ...window.VIDEO_STATES['binary_sensor.entree_hall_ding'], state: 'unknown' };
+  });
+  await mount(page2, { ...VIDEO_CFG, ding_entity: 'binary_sensor.entree_hall_ding' });
+  await page2.evaluate(() => window.setStates({ 'binary_sensor.entree_hall_ding': { state: 'on' } }));
+  assert.equal(await ringing(page2), true, 'binary_sensor unknown → on must ring');
+  await page2.close();
+});
+
+test('hang up while the microphone is being attached: mic released, nothing left on', async () => {
+  const page = await openPage();
+  await mount(page, { ...VIDEO_CFG, preview: 'ring' });
+  await page.evaluate(() => window.card.shadowRoot.getElementById('videowrap').click());
+  await waitForCall(page);
+  await page.evaluate(() => {
+    const real = RTCRtpSender.prototype.replaceTrack;
+    // The track is attached at once, but the promise settles late: the
+    // hang-up lands while _upgradeToCall() is still awaiting it.
+    RTCRtpSender.prototype.replaceTrack = function (t) {
+      window.__micTrack = t;
+      const done = real.call(this, t);
+      return new Promise((r) => setTimeout(r, 600)).then(() => done);
+    };
+  });
+  await click(page, 'start');
+  await page.waitForFunction(() => !!window.__micTrack, null, { timeout: 5000 });
+  await click(page, 'hangup');
+  await page.waitForTimeout(1000);
+  assert.equal(await page.evaluate(() => window.card._localStream), null, 'no stream kept on a dead card');
+  assert.equal(await page.evaluate(() => window.__micTrack.readyState), 'ended', 'microphone track stopped');
+  await page.close();
+});
+
+test('Pick up right after a teardown is not blocked by the stale connect', async () => {
+  const page = await openPage();
+  await mount(page, { ...VIDEO_CFG, preview: 'ring' });
+  await page.evaluate(() => { window.__ring.subscribeDelayMs = 1500; });
+  await page.evaluate(() => window.card.shadowRoot.getElementById('videowrap').click());
+  await page.waitForFunction(() => window.__ring.offers.length === 1);
+  await click(page, 'hangup'); // stale connect still waiting for HA
+  await page.evaluate(() => { window.__ring.subscribeDelayMs = 0; });
+  await click(page, 'start');
+  await waitForCall(page);
+  assert.equal(await page.evaluate(() => window.card._preview), false, 'a real call, not the stale preview');
+  assert.equal(await offers(page), 2);
+  await page.waitForTimeout(1800); // let the stale connect finish and bail out
+  assert.ok(await page.evaluate(() => window.card._pc !== null && window.card._connected), 'the new call survives the stale one');
+  assert.equal(await page.evaluate(() => window.__ring.unsubscribed), 1, 'only the stale session was closed');
+  await page.close();
+});

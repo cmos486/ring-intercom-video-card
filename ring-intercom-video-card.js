@@ -540,7 +540,9 @@ class RingIntercomVideoCard extends HTMLElement {
     if (!config.entity) {
       throw new Error('You need to define an entity (camera.xxx)');
     }
-    const migrated = migrateConfig(config);
+    // Copy: migrateConfig() returns the caller's object when nothing needed
+    // migrating, and HA may hand over a frozen config.
+    const migrated = { ...migrateConfig(config) };
     // YAML 1.1 reads an unquoted `preview: off` as boolean false, and an empty
     // `preview:` as null. Both mean "no preview" / "use the default".
     if (migrated.preview === false) migrated.preview = 'off';
@@ -830,12 +832,15 @@ class RingIntercomVideoCard extends HTMLElement {
     this._dingKey = key;
     this._dingPrevState = st.state;
     if (st.state === 'unavailable' || st.state === 'unknown') return;
-    if (prevState === 'unavailable' || prevState === 'unknown') return;
+    // Back from unavailable = HA restart or Ring reload restoring the last value.
+    if (prevState === 'unavailable') return;
     if (isBinary && st.state !== 'on') return;
 
     const timeoutMs = secondsOption(this._config, 'ring_timeout', 1) * 1000;
     const eventTime = Date.parse(st.state);
-    if (!firstSeen) {
+    // An event entity stays "unknown" until its very first event: coming out of
+    // it can be the first ring ever, so it gets the same age check as a first load.
+    if (!firstSeen && prevState !== 'unknown') {
       if (!isBinary && !isNaN(eventTime)) {
         const lag = Date.parse(st.last_changed) - eventTime;
         if (!isNaN(lag) && lag > timeoutMs) return;
@@ -961,10 +966,16 @@ class RingIntercomVideoCard extends HTMLElement {
       const audio = pc.getTransceivers().find((tr) => tr.receiver.track && tr.receiver.track.kind === 'audio');
       try {
         await audio.sender.replaceTrack(track);
+        if (this._pc !== pc) {
+          // Hung up while the track was being attached: release the mic.
+          stream.getTracks().forEach((tr) => tr.stop());
+          return;
+        }
         this._localStream = stream;
       } catch (err) {
-        console.warn(LOG_PREFIX, 'replaceTrack failed, continuing listen-only:', err);
         stream.getTracks().forEach((tr) => tr.stop());
+        if (this._pc !== pc) return;
+        console.warn(LOG_PREFIX, 'replaceTrack failed, continuing listen-only:', err);
         this._micError = 'mic_unavailable';
       }
     }
@@ -1270,7 +1281,8 @@ class RingIntercomVideoCard extends HTMLElement {
       console.error(LOG_PREFIX, 'Error:', err);
       this._teardown({ keepStatus: true });
     } finally {
-      this._connecting = false;
+      // A stale connect must not clear the flag of the one that replaced it.
+      if (gen === this._gen) this._connecting = false;
     }
   }
 
@@ -1325,6 +1337,7 @@ class RingIntercomVideoCard extends HTMLElement {
   _teardown({ keepStatus = false } = {}) {
     const T = (key) => t(this._lang, key);
     this._gen += 1; // invalidates any _connect() still awaiting
+    this._connecting = false; // ...so a new Pick up is not blocked by it
     const wasConnected = this._connected;
     this._connected = false;
     // Only one of these ever holds a stream, but clearing both keeps teardown
