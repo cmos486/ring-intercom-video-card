@@ -17,7 +17,7 @@
  *     service: script.turn_on             # optional, inferred from entity_id
  *     entity_id: script.xxx
  *     data: {...}
- *   language: es|en|ca|fr                 # optional, overrides HA language auto-detection
+ *   language: es|en|ca|fr|ru              # optional, overrides HA language auto-detection
  *   video_max_height: 230px               # optional, caps video height (px, vh, %...)
  *
  * Legacy schema (auto-migrated):
@@ -203,6 +203,47 @@ const TRANSLATIONS = {
     editor_max_height_label: 'Hauteur max de la vidéo (optionnel)',
     editor_max_height_help: 'N\'importe quelle longueur CSS (230px, 50vh…). Utile sur les petits écrans comme l\'Echo Show 5.',
   },
+  ru: {
+    idle: 'Ожидание',
+    connecting: 'Подключение…',
+    requesting_mic: 'Запрос доступа к микрофону…',
+    sending_offer: 'Отправка предложения в HA…',
+    session: 'Сеанс HA:',
+    answer_received: 'Ответ получен',
+    pc_state: 'Соединение:',
+    ptt_button: 'НАЖМИТЕ И ГОВОРИТЕ',
+    pick_up: 'Ответить',
+    open_door: 'Открыть дверь',
+    hang_up: 'Положить трубку',
+    door_opened: 'Дверь открыта',
+    hung_up: 'Трубка положена',
+    disconnected: 'Связь прервалась',
+    error_opening: 'Не удалось открыть:',
+    door_not_configured: 'Открытие двери не настроено',
+    error_service: 'неверно задано действие',
+    error_prefix: 'Ошибка:',
+    error_ha: 'Ошибка HA:',
+    error_answer: 'Ошибка в ответе:',
+    mic_insecure: 'Только прослушивание: микрофону нужен HTTPS',
+    mic_denied: 'Только прослушивание: нет доступа к микрофону',
+    mic_unavailable: 'Только прослушивание: микрофон недоступен',
+    audio_unblock: 'Нажмите, чтобы включить звук',
+    audio_only_title: 'Аудиодомофон',
+    audio_only_hint: 'У этого устройства нет камеры',
+    editor_camera_label: 'Камера (обязательно)',
+    editor_camera_help: 'Сущность камеры из компонента Ring Intercom Video.',
+    editor_door_label: 'Кнопка открытия двери (необязательно)',
+    editor_door_help: 'В официальной интеграции Ring это кнопка «Open door» (button.*), в ring-mqtt — замок (lock.*). Подойдёт и скрипт или выключатель: карточка сама вызовет нужное действие.',
+    editor_advanced_toggle: 'Дополнительно: своё действие для открытия двери',
+    editor_advanced_help: 'Любое действие для кнопки «Открыть дверь». Если действие не указать, оно определяется по домену сущности.',
+    editor_service_label: 'Действие (необязательно, например button.press, lock.unlock)',
+    editor_action_entity_label: 'Сущность (необязательно)',
+    editor_action_entity_help: 'Сущность, для которой вызывается действие. Если действие не указано, оно определяется по ней.',
+    editor_language_label: 'Язык (необязательно, вместо языка HA)',
+    editor_language_help: 'Язык текстов карточки. Оставьте пустым, чтобы использовать язык Home Assistant.',
+    editor_max_height_label: 'Максимальная высота видео (необязательно)',
+    editor_max_height_help: 'Любая длина CSS (230px, 50vh…). Пригодится на маленьких экранах, например Echo Show 5.',
+  },
 };
 
 const LANGUAGE_NAMES = {
@@ -211,6 +252,7 @@ const LANGUAGE_NAMES = {
   en: 'English',
   ca: 'Catala',
   fr: 'Français',
+  ru: 'Русский',
 };
 
 function detectLanguage(hass, configLang) {

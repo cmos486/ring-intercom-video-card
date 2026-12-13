@@ -17,7 +17,7 @@ This is the **frontend card**. It needs the companion backend custom integration
 - 🔓 **Open door** button (the Ring integration's `button.*` opener, a `lock.*`, or any custom service)
 - 📵 **Hang up** button (clean session teardown, releases mic and camera)
 - 🛠 **Visual editor** built on Home Assistant's native form (`ha-form`) — no YAML needed
-- 🌍 **Multi-language UI** with auto-detection: Spanish, English, Catalan, French
+- 🌍 **Multi-language UI** with auto-detection: Spanish, English, Catalan, French, Russian
 - 📐 **Optional `video_max_height`** to fit small screens like the Echo Show 5
 - 🔌 Pure browser-side WebRTC, no `go2rtc`, no extra add-ons, no transcoding server
 - 🌐 Works on desktop and mobile browsers (with HTTPS)
@@ -156,7 +156,7 @@ The visual editor covers the typical cases, but here's the full schema for refer
 | `open_door_action.service` | string | — | Service to call (e.g. `script.turn_on`, `automation.trigger`). Optional: if omitted, it is derived from `entity_id`. |
 | `open_door_action.entity_id` | string | — | Entity passed as `entity_id` to the service |
 | `open_door_action.data` | object | — | Additional service data |
-| `language` | string | ❌ No | Force UI language: `es`, `en`, `ca`, `fr`. If omitted, follows Home Assistant's language. |
+| `language` | string | ❌ No | Force UI language: `es`, `en`, `ca`, `fr`, `ru`. If omitted, follows Home Assistant's language. |
 | `video_max_height` | string | ❌ No | Caps the video height with any CSS length (`px`, `vh`, `%`...). When set, the video uses `object-fit: contain` so it never deforms. If omitted, the video keeps its default size (no limit) — existing configs are unaffected. |
 
 ### 🔓 Which service each entity gets
@@ -261,6 +261,7 @@ The card UI is available in:
 | 🇬🇧 `en` | English |
 | 🇪🇸 `ca` | Català |
 | 🇫🇷 `fr` | Français |
+| 🇷🇺 `ru` | Русский |
 
 **Auto-detection**: by default, the card reads `hass.locale.language` (or `hass.language`) and picks the matching translation. If your HA is set to Spanish, the card shows Spanish. If it's set to Italian (not supported yet), it falls back to English.
 
