@@ -10,7 +10,7 @@ Custom Lovelace card with **two-way audio + video** for Ring Intercom Video.
 - 📵 Hang up button
 - 🔔 Doorbell indicator (`ding_entity`) and optional preview before picking up (`preview`, off by default)
 - 🛠 Visual editor (native Home Assistant form)
-- 🌍 Multi-language UI (Spanish, English, Catalan, French) with auto-detection
+- 🌍 Multi-language UI (Spanish, English, Catalan, French, Russian) with auto-detection
 - ☎️ Audio-only intercom support (experimental)
 - 🔌 Companion to the [ring-intercom-video](https://github.com/cmos486/ring-intercom-video) custom component
 
