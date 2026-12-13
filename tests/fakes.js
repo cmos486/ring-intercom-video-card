@@ -17,6 +17,10 @@
     candidatesFromCard: 0,
     peer: null,
     failNextOffer: null,
+    // Test knobs: slow down HA opening the session, or Ring answering.
+    subscribeDelayMs: 0,
+    answerDelayMs: 0,
+    unsubscribed: 0,
   };
   window.__ring = ring;
   window.__serviceCalls = [];
@@ -124,12 +128,14 @@
         }
         let closed = false;
         const send = (m) => { if (!closed) callback(m); };
+        if (ring.subscribeDelayMs) await new Promise((r) => setTimeout(r, ring.subscribeDelayMs));
         setTimeout(() => {
           send({ type: 'session', session_id: 'fake-session-0123456789' });
           answerOffer(msg.offer, send).catch((err) => console.error('fake ring failed', err));
-        }, 0);
+        }, ring.answerDelayMs);
         return () => {
           closed = true;
+          ring.unsubscribed += 1;
           if (ring.peer) { ring.peer.close(); ring.peer = null; }
         };
       },

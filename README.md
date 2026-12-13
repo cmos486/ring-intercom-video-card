@@ -162,7 +162,7 @@ The visual editor covers the typical cases, but here's the full schema for refer
 | `video_max_height` | string | ❌ No | Caps the video height with any CSS length (`px`, `vh`, `%`...). When set, the video uses `object-fit: contain` so it never deforms. If omitted, the video keeps its default size (no limit) — existing configs are unaffected. |
 | `ding_entity` | string | ❌ No | Entity that changes when someone rings: `event.*` (Ring integration) or `binary_sensor.*` (e.g. Ring Intercom Plus). Shows a ring indicator on the card. See [Doorbell and preview](#-doorbell-and-preview). |
 | `ring_timeout` | number | ❌ No | Seconds the ring indicator stays on if nobody picks up. Default `30`. |
-| `preview` | string | ❌ No | `off` (default), `ring` or `visible`. Muted video before picking up; see [Doorbell and preview](#-doorbell-and-preview). |
+| `preview` | string | ❌ No | `'off'` (default), `ring` or `visible`. Muted video before picking up; see [Doorbell and preview](#-doorbell-and-preview). In YAML, quote `'off'` (unquoted `off` is read as `false`, which the card also accepts). |
 | `preview_timeout` | number | ❌ No | Seconds after which a preview stops by itself. Default `60`. |
 
 ### 🔓 Which service each entity gets
@@ -322,6 +322,8 @@ Point `ding_entity` at the entity that changes when someone rings. When it does,
 
 If the dashboard is opened right after a ring (for example from a phone notification), the card still shows the ring as long as it happened less than `ring_timeout` seconds ago. While a call is in progress, new rings are ignored.
 
+A ding entity that comes back from `unavailable` (Home Assistant restart, Ring integration reload) is not a ring: it only restores its last value. Neither is a ding older than `ring_timeout`.
+
 > ⚠️ **If `event.*_ding` never changes** although the Ring app gets instant notifications, the problem is upstream, not in this card: Home Assistant's Ring push listener can stop silently (see [home-assistant/core#191852](https://github.com/home-assistant/core/issues/191852) and [#173299](https://github.com/home-assistant/core/issues/173299)). Reloading the Ring integration brings it back until the next failure.
 
 ### Preview (`preview`)
@@ -330,7 +332,7 @@ A preview is the same Ring session as a call, minus the sound: **muted video, no
 
 | Value | Behaviour |
 |---|---|
-| `off` | **Default.** No preview: **Pick up** starts the call directly, exactly as before. |
+| `'off'` | **Default.** No preview: **Pick up** starts the call directly, exactly as before. |
 | `ring` | A preview starts by itself when `ding_entity` rings. You can also tap the picture to start one. |
 | `visible` | A preview starts when the card scrolls into view (and when the app comes back to the foreground). Best for a wall panel next to the door. |
 

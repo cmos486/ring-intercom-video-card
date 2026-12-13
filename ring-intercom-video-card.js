@@ -294,6 +294,10 @@ const TRANSLATIONS = {
     audio_unblock: 'Нажмите, чтобы включить звук',
     audio_only_title: 'Аудиодомофон',
     audio_only_hint: 'У этого устройства нет камеры',
+    ringing: 'Звонят в дверь',
+    preview: 'Предпросмотр (без звука)',
+    preview_ended: 'Предпросмотр завершён',
+    tap_to_preview: 'Нажмите, чтобы посмотреть',
     editor_camera_label: 'Камера (обязательно)',
     editor_camera_help: 'Сущность камеры из компонента Ring Intercom Video.',
     editor_door_label: 'Кнопка открытия двери (необязательно)',
@@ -307,6 +311,17 @@ const TRANSLATIONS = {
     editor_language_help: 'Язык текстов карточки. Оставьте пустым, чтобы использовать язык Home Assistant.',
     editor_max_height_label: 'Максимальная высота видео (необязательно)',
     editor_max_height_help: 'Любая длина CSS (230px, 50vh…). Пригодится на маленьких экранах, например Echo Show 5.',
+    editor_ding_label: 'Сущность звонка (необязательно)',
+    editor_ding_help: 'Та, что меняется при звонке: event.*_ding из интеграции Ring или binary_sensor.*_ding из Ring Intercom Plus. Карточка покажет, что звонят.',
+    editor_ring_timeout_label: 'Длительность сигнала о звонке (с)',
+    editor_ring_timeout_help: 'Сколько времени карточка показывает звонок, если никто не ответил.',
+    editor_preview_label: 'Предпросмотр до ответа',
+    editor_preview_help: 'Видео без звука и без микрофона; «Ответить» включает звук в том же сеансе. У Ring только один видеопоток: пока идёт предпросмотр, на другом устройстве изображение может быть чёрным.',
+    editor_preview_off: 'Выключен («Ответить» начинает разговор)',
+    editor_preview_ring: 'Когда звонят',
+    editor_preview_visible: 'Когда карточка на экране',
+    editor_preview_timeout_label: 'Максимальная длительность предпросмотра (с)',
+    editor_preview_timeout_help: 'Предпросмотр сам останавливается через это время, чтобы не занимать поток Ring.',
   },
 };
 
@@ -465,6 +480,8 @@ class RingIntercomVideoCard extends HTMLElement {
     this._preview = false;
     this._ringing = false;
     this._dingKey = undefined;
+    this._dingPrevState = undefined;
+    this._gen = 0;
     this._timers = {};
     this._inView = false;
     this._io = null;
@@ -524,6 +541,10 @@ class RingIntercomVideoCard extends HTMLElement {
       throw new Error('You need to define an entity (camera.xxx)');
     }
     const migrated = migrateConfig(config);
+    // YAML 1.1 reads an unquoted `preview: off` as boolean false, and an empty
+    // `preview:` as null. Both mean "no preview" / "use the default".
+    if (migrated.preview === false) migrated.preview = 'off';
+    if (migrated.preview === null || migrated.preview === '') delete migrated.preview;
     if (migrated.preview !== undefined && !PREVIEW_MODES.includes(migrated.preview)) {
       throw new Error(`preview must be one of: ${PREVIEW_MODES.join(', ')}`);
     }
@@ -783,27 +804,46 @@ class RingIntercomVideoCard extends HTMLElement {
 
   // A ring is a change of the ding entity: a new timestamp for an event.*
   // entity (every press, even two in a row), or a switch to "on" for a
-  // binary_sensor.*. On the first state the card sees (dashboard just opened,
-  // e.g. from a notification) it only rings if that ding is recent.
+  // binary_sensor.*.
+  //
+  // Not a ring:
+  // - a value restored after HA restarts or the Ring integration reloads. The
+  //   entity goes unavailable and comes back with its last value (for an
+  //   event.*, the same old timestamp but a fresh last_changed);
+  // - a ding older than ring_timeout. On the first state the card sees
+  //   (dashboard just opened, e.g. from a notification) that is measured
+  //   against this device's clock; on a live change of an event.* it is
+  //   measured server-side (event time vs last_changed), so a wrong clock on a
+  //   wall tablet cannot hide a real ring.
   _checkRing() {
     const id = this._config && this._config.ding_entity;
     if (!id || !this._hass || !this._hass.states) return;
     const st = this._hass.states[id];
     if (!st) return;
-    const key = `${st.state}|${st.last_changed}`;
+    const isBinary = id.startsWith('binary_sensor.');
+    // An event.* entity is identified by its event time alone: last_changed
+    // also moves when the same old value is restored.
+    const key = isBinary ? `${st.state}|${st.last_changed}` : String(st.state);
     if (key === this._dingKey) return;
     const firstSeen = this._dingKey === undefined;
+    const prevState = this._dingPrevState;
     this._dingKey = key;
+    this._dingPrevState = st.state;
     if (st.state === 'unavailable' || st.state === 'unknown') return;
-    const isBinary = id.startsWith('binary_sensor.');
+    if (prevState === 'unavailable' || prevState === 'unknown') return;
     if (isBinary && st.state !== 'on') return;
 
     const timeoutMs = secondsOption(this._config, 'ring_timeout', 1) * 1000;
+    const eventTime = Date.parse(st.state);
     if (!firstSeen) {
+      if (!isBinary && !isNaN(eventTime)) {
+        const lag = Date.parse(st.last_changed) - eventTime;
+        if (!isNaN(lag) && lag > timeoutMs) return;
+      }
       this._startRinging(timeoutMs);
       return;
     }
-    let since = isBinary ? Date.parse(st.last_changed) : Date.parse(st.state);
+    let since = isBinary ? Date.parse(st.last_changed) : eventTime;
     if (isNaN(since)) since = Date.parse(st.last_changed);
     if (isNaN(since)) return;
     const elapsed = Math.max(0, Date.now() - since);
@@ -895,8 +935,19 @@ class RingIntercomVideoCard extends HTMLElement {
     const startBtn = this.shadowRoot.getElementById('start');
     if (startBtn) startBtn.disabled = true;
     // Still inside the click that picked up: the user activation needed for
-    // audible playback is present now, before any await.
-    this._unmuteRemoteVideo();
+    // audible playback is present now, before any await -- but only useful if
+    // the visitor's audio is already playing. Otherwise the audio track's
+    // ontrack handler unmutes once playback starts (it checks _preview, which
+    // is now false), with the "tap to enable audio" fallback if blocked.
+    const video = this.shadowRoot.getElementById('video');
+    const hasAudio = video && video.srcObject && video.srcObject.getAudioTracks().length > 0;
+    if (hasAudio && !video.paused) {
+      this._unmuteRemoteVideo();
+    } else if (hasAudio) {
+      video.addEventListener('playing', () => {
+        if (this._pc === pc) this._unmuteRemoteVideo();
+      }, { once: true });
+    }
     this._micError = null;
     const stream = await this._acquireMic();
     if (this._pc !== pc) {
@@ -1076,6 +1127,11 @@ class RingIntercomVideoCard extends HTMLElement {
     const T = (key) => t(this._lang, key);
     if (this._connecting || this._pc) return;
     this._connecting = true;
+    // Teardowns can now happen without the user (app hidden, card scrolled
+    // away, preview timeout, disconnectedCallback). Each teardown bumps this
+    // generation; after every await, a stale _connect() stops and releases
+    // whatever it created instead of carrying on with a dead session.
+    const gen = ++this._gen;
     this._refreshAudioOnly();
     // No picture to look at on the audio-only intercom: never preview it.
     this._preview = preview && !this._audioOnly;
@@ -1100,11 +1156,17 @@ class RingIntercomVideoCard extends HTMLElement {
       // the intercom still carries video and the visitor's voice -- most of
       // what the card is for. Only push-to-talk is lost. A preview does not
       // ask for the microphone at all.
-      this._localStream = this._preview ? null : await this._acquireMic();
+      const stream = this._preview ? null : await this._acquireMic();
+      if (gen !== this._gen) {
+        if (stream) stream.getTracks().forEach((tr) => tr.stop());
+        return;
+      }
+      this._localStream = stream;
       if (this._localStream) {
         this._localStream.getAudioTracks().forEach((t) => (t.enabled = false));
       }
-      this._pc = new RTCPeerConnection({ iceServers: [], bundlePolicy: 'max-bundle' });
+      const pc = new RTCPeerConnection({ iceServers: [], bundlePolicy: 'max-bundle' });
+      this._pc = pc;
       const audioTrack = this._localStream && this._localStream.getAudioTracks()[0];
       if (audioTrack) {
         this._pc.addTransceiver(audioTrack, { direction: 'sendrecv', streams: [this._localStream] });
@@ -1124,6 +1186,7 @@ class RingIntercomVideoCard extends HTMLElement {
         this._pc.addTransceiver('video', { direction: 'recvonly' });
       }
       this._pc.ontrack = (ev) => {
+        if (this._pc !== pc) return;
         console.log(LOG_PREFIX, 'Track recibido:', ev.track.kind);
         const sink = this._remoteSink();
         if (!sink) return;
@@ -1164,7 +1227,7 @@ class RingIntercomVideoCard extends HTMLElement {
         }
       };
       this._pc.onconnectionstatechange = () => {
-        if (!this._pc) return;
+        if (this._pc !== pc) return; // an older session closing late
         this._status(`${T('pc_state')} ${this._pc.connectionState}`);
         if (this._pc.connectionState === 'connected') {
           this._connected = true;
@@ -1177,21 +1240,32 @@ class RingIntercomVideoCard extends HTMLElement {
         }
       };
       this._pc.onicecandidate = async (ev) => {
-        if (!ev.candidate || !ev.candidate.candidate) return;
+        if (this._pc !== pc || !ev.candidate || !ev.candidate.candidate) return;
         const cand = { candidate: ev.candidate.candidate, sdpMid: ev.candidate.sdpMid, sdpMLineIndex: ev.candidate.sdpMLineIndex };
         if (!this._sessionId) { this._pendingCandidates.push(cand); return; }
         try { await this._sendCandidate(cand); } catch (err) { console.warn(LOG_PREFIX, 'sendCandidate failed:', err); }
       };
-      const offer = await this._pc.createOffer();
-      await this._pc.setLocalDescription(offer);
+      const offer = await pc.createOffer();
+      if (this._pc !== pc) return;
+      await pc.setLocalDescription(offer);
+      if (this._pc !== pc) return;
       await new Promise((r) => setTimeout(r, 100));
+      if (this._pc !== pc) return;
       this._status(T('sending_offer'));
-      this._unsubscribe = await this._hass.connection.subscribeMessage(
-        (msg) => this._onSignalMessage(msg),
-        { type: 'camera/webrtc/offer', entity_id: this._config.entity, offer: this._pc.localDescription.sdp }
+      const unsubscribe = await this._hass.connection.subscribeMessage(
+        (msg) => { if (this._pc === pc) this._onSignalMessage(msg); },
+        { type: 'camera/webrtc/offer', entity_id: this._config.entity, offer: pc.localDescription.sdp }
       );
+      if (this._pc !== pc) {
+        // Torn down while HA was opening the Ring session: close it now, or
+        // it would hold Ring's single capture path with nobody watching.
+        try { unsubscribe(); } catch (_) { /* already closed */ }
+        return;
+      }
+      this._unsubscribe = unsubscribe;
       if (this._preview) this._armPreviewTimer();
     } catch (err) {
+      if (gen !== this._gen) return; // torn down meanwhile: nothing to report
       this._status(`${T('error_prefix')} ${err.message}`);
       console.error(LOG_PREFIX, 'Error:', err);
       this._teardown({ keepStatus: true });
@@ -1250,6 +1324,7 @@ class RingIntercomVideoCard extends HTMLElement {
   // a failing card report nothing but "Disconnected".
   _teardown({ keepStatus = false } = {}) {
     const T = (key) => t(this._lang, key);
+    this._gen += 1; // invalidates any _connect() still awaiting
     const wasConnected = this._connected;
     this._connected = false;
     // Only one of these ever holds a stream, but clearing both keeps teardown
