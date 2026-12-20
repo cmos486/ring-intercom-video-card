@@ -175,6 +175,8 @@ The visual editor covers the typical cases, but here's the full schema for refer
 | `ring_timeout` | number | ❌ No | Seconds the ring indicator stays on if nobody picks up. Default `30`. |
 | `preview` | string | ❌ No | `'off'` (default), `ring` or `visible`. Muted video before picking up; see [Doorbell and preview](#-doorbell-and-preview). In YAML, quote `'off'` (unquoted `off` is read as `false`, which the card also accepts). |
 | `preview_timeout` | number | ❌ No | Seconds after which a preview stops by itself. Default `60`. |
+| `live_session_guard` | boolean | ❌ No | Defaults to `true`. Before picking up, the card checks `binary_sensor.<device>_live_session` (derived from the camera entity). If it is `on`, another client already holds the intercom's single live view, so the card shows "In use elsewhere" instead of opening a second session. Does nothing when the sensor does not exist. Set `false` to turn it off. |
+| `live_session_entity` | string | ❌ No | Use this binary sensor instead of the derived `binary_sensor.<device>_live_session`. |
 
 ### 🔓 Which service each entity gets
 

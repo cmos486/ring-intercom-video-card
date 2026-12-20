@@ -912,3 +912,104 @@ test('Pick up right after a teardown is not blocked by the stale connect', async
   assert.equal(await page.evaluate(() => window.__ring.unsubscribed), 1, 'only the stale session was closed');
   await page.close();
 });
+
+// ---------- Live session guard ----------
+
+const mountWithSensor = (page, state, config = {}) =>
+  page.evaluate(
+    ({ state, config }) => {
+      const states = { ...window.VIDEO_STATES };
+      if (state) {
+        states['binary_sensor.entree_intercom_live_session'] = {
+          entity_id: 'binary_sensor.entree_intercom_live_session',
+          state,
+          attributes: { session_count: state === 'on' ? 1 : 0 },
+        };
+      }
+      return window.mountCard({ entity: 'camera.entree_intercom', ...config }, { language: 'en', states });
+    },
+    { state, config }
+  );
+
+test('live session guard: another live view is open, so no second session is started', async () => {
+  const page = await openPage();
+  await mountWithSensor(page, 'on');
+  await click(page, 'start');
+  assert.equal(await statusText(page), 'In use elsewhere (another live view is open)');
+  assert.deepEqual(await page.evaluate(() => [window.card._connecting, window.card._connected, window.card._pc]), [false, false, null]);
+  assert.equal(await page.evaluate(() => window.card.shadowRoot.getElementById('start').disabled), false);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test('live session guard: a free sensor lets the call through', async () => {
+  const page = await openPage();
+  await mountWithSensor(page, 'off');
+  await click(page, 'start');
+  await waitForCall(page);
+  await page.close();
+});
+
+test('live session guard: backends without the sensor are unaffected', async () => {
+  const page = await openPage();
+  await mountWithSensor(page, null);
+  await click(page, 'start');
+  await waitForCall(page);
+  await page.close();
+});
+
+test('live session guard: live_session_guard false switches it off', async () => {
+  const page = await openPage();
+  await mountWithSensor(page, 'on', { live_session_guard: false });
+  await click(page, 'start');
+  await waitForCall(page);
+  await page.close();
+});
+
+test('live session guard: live_session_entity overrides the derived name', async () => {
+  const page = await openPage();
+  await page.evaluate(() => {
+    const states = {
+      ...window.VIDEO_STATES,
+      'binary_sensor.custom_busy': { entity_id: 'binary_sensor.custom_busy', state: 'on', attributes: {} },
+    };
+    window.mountCard({ entity: 'camera.entree_intercom', live_session_entity: 'binary_sensor.custom_busy' }, { language: 'en', states });
+  });
+  await click(page, 'start');
+  assert.equal(await statusText(page), 'In use elsewhere (another live view is open)');
+  await page.close();
+});
+
+test('live session guard: the sensor turning on because of our own call does not hang it up', async () => {
+  const page = await openPage();
+  await mountWithSensor(page, 'off');
+  await click(page, 'start');
+  await waitForCall(page);
+  await page.evaluate(() => {
+    const hass = window.makeHass({ language: 'en', states: { ...window.VIDEO_STATES, 'binary_sensor.entree_intercom_live_session': { entity_id: 'binary_sensor.entree_intercom_live_session', state: 'on', attributes: {} } } });
+    window.card.hass = hass;
+  });
+  assert.equal(await page.evaluate(() => window.card._connected), true);
+  await page.close();
+});
+
+test('app microphone: picking up from a preview also falls back to the app microphone', async () => {
+  const page = await openInsecurePage();
+  await page.evaluate(() =>
+    window.mountCard(
+      { entity: 'camera.entree_intercom', open_door_entity: 'button.entree_open_door', preview: 'visible' },
+      { language: 'en', states: window.VIDEO_STATES, appMic: true }
+    )
+  );
+  await waitForCall(page);
+  assert.equal(await page.evaluate(() => window.card._preview), true, 'starts as a preview');
+  assert.equal((await pttState(page)).disabled, true);
+  await click(page, 'start');
+  await page.waitForFunction(() => !window.card.shadowRoot.getElementById('ptt').disabled, null, { timeout: 10000 });
+  assert.deepEqual(await pttState(page), { disabled: false, active: false, text: 'TAP TO TALK' });
+  assert.equal(await page.evaluate(() => window.card._appMic), true);
+  await tapPtt(page);
+  await page.waitForFunction(() => window.card._appMicSession === 'app-mic-session');
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
