@@ -113,7 +113,7 @@ If this step doesn't produce a camera entity, fix that first — the card will n
 To confirm it loaded, open the browser console (F12) — you should see a blue banner like:
 
 ```
- RING-INTERCOM-VIDEO-CARD  v1.3.2
+ RING-INTERCOM-VIDEO-CARD  v1.4.0
 ```
 
 ### 🔧 Manual installation (alternative)
