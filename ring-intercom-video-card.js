@@ -35,6 +35,8 @@
  */
 
 const CARD_VERSION = '1.4.0';
+// A restored event entity gets a new last_changed; a real ring changes at its event time.
+const RESTORED_LAG_MS = 5000;
 const CARD_TAG = 'ring-intercom-video-card';
 const EDITOR_TAG = 'ring-intercom-video-card-editor';
 const LOG_PREFIX = '[ring-intercom-video-card]';
@@ -371,6 +373,19 @@ function optionOf(config, key) {
 function secondsOption(config, key, min) {
   const n = Number(optionOf(config, key));
   return Number.isFinite(n) && n >= min ? n : DEFAULTS[key];
+}
+
+/**
+ * Home Assistant's clock, read from its most recent state change. The device's
+ * own clock can be minutes off (wall tablets), so it can't date a live ring.
+ */
+function latestStateTime(hass) {
+  let latest = 0;
+  for (const st of Object.values(hass.states)) {
+    const time = Date.parse(st.last_updated || st.last_changed);
+    if (time > latest) latest = time;
+  }
+  return latest;
 }
 
 function vibrate(pattern) {
@@ -832,20 +847,26 @@ class RingIntercomVideoCard extends HTMLElement {
     this._dingKey = key;
     this._dingPrevState = st.state;
     if (st.state === 'unavailable' || st.state === 'unknown') return;
-    // Back from unavailable = HA restart or Ring reload restoring the last value.
-    if (prevState === 'unavailable') return;
     if (isBinary && st.state !== 'on') return;
 
     const timeoutMs = secondsOption(this._config, 'ring_timeout', 1) * 1000;
     const eventTime = Date.parse(st.state);
+    if (prevState === 'unavailable') {
+      // Back from unavailable is usually an HA restart or a Ring reload
+      // restoring the last value, long after the event. But a real ring can be
+      // what brings the entity back while Ring reconnects: its event time is
+      // then the time of the change itself.
+      const lag = Date.parse(st.last_changed) - eventTime;
+      if (isBinary || !(lag < RESTORED_LAG_MS)) return;
+    }
     // An event entity stays "unknown" until its very first event: coming out of
     // it can be the first ring ever, so it gets the same age check as a first load.
     if (!firstSeen && prevState !== 'unknown') {
-      if (!isBinary && !isNaN(eventTime)) {
-        const lag = Date.parse(st.last_changed) - eventTime;
-        if (!isNaN(lag) && lag > timeoutMs) return;
-      }
-      this._startRinging(timeoutMs);
+      // Its age, on HA's clock: a ring missed while the app was in the
+      // background is delivered on reconnect as if it were live.
+      const at = isBinary || isNaN(eventTime) ? Date.parse(st.last_changed) : eventTime;
+      const age = Math.max(0, latestStateTime(this._hass) - at) || 0;
+      if (age < timeoutMs) this._startRinging(timeoutMs - age);
       return;
     }
     let since = isBinary ? Date.parse(st.last_changed) : eventTime;

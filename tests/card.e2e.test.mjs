@@ -786,3 +786,39 @@ test('Pick up right after a teardown is not blocked by the stale connect', async
   assert.equal(await page.evaluate(() => window.__ring.unsubscribed), 1, 'only the stale session was closed');
   await page.close();
 });
+
+test('a real ring that brings the event entity back from unavailable rings', async () => {
+  const page = await openPage();
+  await mount(page, { ...VIDEO_CFG, ding_entity: 'event.entree_ding' });
+  await page.evaluate(() => window.setStates({ 'event.entree_ding': { state: 'unavailable' } }));
+  await page.evaluate(() => window.ringEvent());
+  assert.equal(await ringing(page), true);
+  await page.close();
+});
+
+test('a ring missed while the app was in the background does not ring on reconnect', async () => {
+  const page = await openPage();
+  await mount(page, { ...VIDEO_CFG, ding_entity: 'event.entree_ding', preview: 'ring' });
+  // Reconnecting delivers every state at once: a 10 min old ring, whose
+  // last_changed is just as old, next to entities that changed since.
+  await page.evaluate(() => {
+    const t = new Date(Date.now() - 600000).toISOString();
+    window.setStates({ 'event.entree_ding': { state: t, last_changed: t }, 'sensor.other': { state: '1' } });
+  });
+  assert.equal(await ringing(page), false);
+  assert.equal(await offers(page), 0);
+  await page.close();
+});
+
+test('a live ring does not depend on the clock of the device', async () => {
+  const page = await openPage();
+  await mount(page, { ...VIDEO_CFG, ding_entity: 'event.entree_ding' });
+  await page.evaluate(() => {
+    const now = Date.now;
+    const real = new Date().toISOString();
+    Date.now = () => now() + 600000;
+    window.setStates({ 'event.entree_ding': { state: real, last_changed: real } });
+  });
+  assert.equal(await ringing(page), true);
+  await page.close();
+});
