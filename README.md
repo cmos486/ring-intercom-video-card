@@ -322,7 +322,7 @@ Point `ding_entity` at the entity that changes when someone rings. When it does,
 
 If the dashboard is opened right after a ring (for example from a phone notification), the card still shows the ring as long as it happened less than `ring_timeout` seconds ago. While a call is in progress, new rings are ignored.
 
-A ding entity that comes back from `unavailable` (Home Assistant restart, Ring integration reload) is not a ring: it only restores its last value. Neither is a ding older than `ring_timeout`.
+An old ding restored when the entity comes back from `unavailable` (Home Assistant restart, Ring integration reload) is not a ring. Neither is a ding older than `ring_timeout`, for example one missed while the app was in the background.
 
 > ⚠️ **If `event.*_ding` never changes** although the Ring app gets instant notifications, the problem is upstream, not in this card: Home Assistant's Ring push listener can stop silently (see [home-assistant/core#191852](https://github.com/home-assistant/core/issues/191852) and [#173299](https://github.com/home-assistant/core/issues/173299)). Reloading the Ring integration brings it back until the next failure.
 
